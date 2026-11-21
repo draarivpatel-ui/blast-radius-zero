@@ -524,6 +524,12 @@
     const contained = new Set(showAfter ? contain.contained : []);
     const sel = analysis.findings[selectedFinding];
     const focus = new Set(sel && !showAfter ? resourcesFor(sel) : []);
+    const T = window.BlastTelemetry;
+    const paths = T.impactPaths(topo, "compute");
+    const hopText = id => {
+      const d = paths.distance[id];
+      return d == null ? "" : `, ${d === 0 ? "the control plane" : `${d} hop${d === 1 ? "" : "s"} from the control plane`}`;
+    };
 
     let html = "";
     for (const [a, b] of topo.edges) {
@@ -536,10 +542,10 @@
     const w = 150, h = 50;
     for (const n of topo.nodes) {
       const state = hit.has(n.id) ? "is-hit" : contained.has(n.id) ? "is-contained" : "";
-      const stateText = hit.has(n.id) ? "in the blast radius" : contained.has(n.id) ? "contained by the safe plan" : "untouched";
+      const stateText = (hit.has(n.id) ? "in the blast radius" : contained.has(n.id) ? "contained by the safe plan" : "untouched") + hopText(n.id);
       const x = n.x - w / 2, y = n.y - h / 2;
       html += `
-        <g class="topo-node ${state}${focus.has(n.id) ? " is-focus" : ""}" data-id="${escapeHtml(n.id)}" tabindex="0" role="button" aria-label="${escapeHtml(n.label)}, ${stateText}">
+        <g class="topo-node ${state}${focus.has(n.id) ? " is-focus" : ""}" data-id="${escapeHtml(n.id)}" tabindex="0" role="button" aria-label="${escapeHtml(n.label)}, ${escapeHtml(stateText)}">
           ${state === "is-hit" ? `<rect class="node-pulse" x="${x}" y="${y}" width="${w}" height="${h}" rx="10" />` : ""}
           <rect class="node-box" x="${x}" y="${y}" width="${w}" height="${h}" rx="10" />
           <circle class="node-dot" cx="${x + 16}" cy="${n.y - 5}" r="5" />
@@ -557,7 +563,8 @@
         const label = topo.nodes.find(n => n.id === id)?.label || id;
         if (idx >= 0 && !showAfter) {
           selectFinding(idx, true);
-          toast(`${label}: reached by ${analysis.findings[idx].rule}`);
+          const d = paths.distance[id];
+          toast(`${label}: reached by ${analysis.findings[idx].rule}${d == null ? "" : ` in ${d} hop${d === 1 ? "" : "s"}`}`);
         } else {
           toast(`${label}: ${hit.has(id) ? "in the blast radius" : contained.has(id) ? "contained by the safe plan" : "not reached by this plan"}`);
         }
@@ -585,6 +592,11 @@
         text = `Safe plan: ${contain.contained.length} resource${contain.contained.length === 1 ? "" : "s"} contained, ${contain.residual.length} still reached. Score ${contain.scoreBefore} to ${contain.scoreAfter}.`;
       } else {
         text = list.length ? `${list.length} resource${list.length === 1 ? "" : "s"} in the blast radius.` : "Nothing in the blast radius.";
+        const hops = list.filter(id => paths.distance[id] != null).map(id => paths.distance[id]);
+        if (hops.length) {
+          const deepest = Math.max(...hops);
+          text += ` Deepest reach: ${deepest} hop${deepest === 1 ? "" : "s"} from the control plane.`;
+        }
       }
       if (offMap.length) text += ` Not on this map: ${offMap.map(resourceLabel).join(", ")}.`;
       note.textContent = text;
@@ -877,7 +889,10 @@
     const now = new Date().toISOString();
     const editorText = $("#proposalEditor") ? $("#proposalEditor").value : "";
     const v = window.BlastTelemetry.verdict(analysis);
-    return {
+    const paths = currentScenario && window.BlastTelemetry.impactPaths
+      ? window.BlastTelemetry.impactPaths(currentScenario.topology, "compute", analysis ? analysis.affected : [])
+      : null;
+    const payload = {
       bundle: "BlastRadius Zero - Unsigned Diagnostic Audit",
       version: "1.2.0",
       generatedAt: now,
@@ -885,6 +900,7 @@
       gate: {
         status: v.status,
         blastScore: analysis ? analysis.score : null,
+        rawScore: analysis ? analysis.rawScore : null,
         violations: analysis ? analysis.violations : [],
         affectedResources: analysis ? analysis.affected : [],
       },
@@ -905,6 +921,14 @@
         breakdown: window.BlastTelemetry.scoreBreakdown(analysis),
         coverage: window.BlastTelemetry.scannerCoverage(analysis, window.BlastPolicy.RULES),
         signature: window.BlastTelemetry.analysisSignature(analysis),
+        impactPaths: paths ? {
+          origin: paths.origin,
+          maxDistance: paths.maxDistance,
+          reachableCount: paths.reachableCount,
+          nodeCount: paths.nodeCount,
+          targets: paths.targets,
+          unreachable: paths.unreachable
+        } : null,
         modeledCurveSummary: window.BlastTelemetry.simulate(analysis, {
           points: 60, scenarioId: currentScenario ? currentScenario.id : "default"
         }).summary
@@ -917,6 +941,41 @@
       },
       signature: { algo: "none", signer: "none", note: "Unsigned diagnostic export. Local SHA-256 receipts are separate and are not signatures." },
     };
+    payload.integrity = {
+      algo: "sha256",
+      digest: window.BlastTelemetry.auditFingerprint(payload),
+      covers: "Canonical JSON of this payload excluding the integrity block. Recompute by removing integrity, canonicalizing, hashing.",
+      signed: false,
+      note: "A SHA-256 fingerprint verifies content bytes only. It is not a signature or attestation."
+    };
+    return payload;
+  }
+
+  /*
+   * Findings as a spreadsheet-safe table. Every cell passes through
+   * csvCell, which neutralizes formula triggers and quotes per RFC 4180,
+   * so a pasted payload can never execute in a spreadsheet.
+   */
+  function buildCsv() {
+    const T = window.BlastTelemetry;
+    const v = T.verdict(analysis);
+    const meta = [
+      "# BlastRadius Zero findings export; unsigned deterministic analysis",
+      "# gate " + v.status + "; score " + (analysis ? analysis.score : 0) +
+        "; scenario " + (currentScenario ? currentScenario.id : "none") +
+        "; findings " + (analysis ? analysis.findings.length : 0),
+    ];
+    const body = ["rule,policy,severity,line,message,snippet,remediation"];
+    if (analysis) {
+      for (const f of analysis.findings) {
+        body.push([f.rule, f.policy, f.severity, f.line, f.message, f.snippet, f.remediation]
+          .map(T.csvCell).join(","));
+      }
+    }
+    const bodyText = body.join("\r\n") + "\r\n";
+    meta.push("# integrity sha256 " + T.sha256hex(bodyText) +
+      " covers every line below; recomputing it verifies the table");
+    return meta.join("\r\n") + "\r\n" + bodyText;
   }
 
   function buildSarif() {
@@ -962,7 +1021,7 @@
       } }],
       properties: { policy: f.policy, snippet: f.snippet, remediation: f.remediation },
     })) : [];
-    return {
+    const sarif = {
       $schema: "https://json.schemastore.org/sarif-2.1.0.json",
       version: "2.1.0",
       runs: [{
@@ -982,6 +1041,14 @@
         }
       }]
     };
+    sarif.runs[0].properties.integrity = {
+      algo: "sha256",
+      digest: window.BlastTelemetry.auditFingerprint(sarif),
+      covers: "Canonical JSON of this SARIF document excluding runs[0].properties.integrity.",
+      signed: false,
+      note: "A SHA-256 fingerprint verifies content bytes only. It is not a signature or attestation."
+    };
+    return sarif;
   }
 
   function buildMarkdown() {
@@ -1028,6 +1095,8 @@ ${payload.proposal.safeRemediation}
 - **Algo:** ${payload.signature.algo}
 - **Signer:** ${payload.signature.signer}
 - **Note:** ${payload.signature.note}
+- **Integrity (SHA-256):** ${payload.integrity.digest}
+- **Signed:** ${payload.integrity.signed} - a fingerprint verifies bytes only; it is not a signature.
 
 ---
 
@@ -1186,6 +1255,10 @@ ${payload.proposal.safeRemediation}
     if (btnSarif) btnSarif.addEventListener("click", () => {
       downloadFile(`blastradius-${currentId || "unknown"}-${Date.now()}.sarif.json`, JSON.stringify(buildSarif(), null, 2), "application/json");
     });
+    const btnCsv = $("#btnExportCsv");
+    if (btnCsv) btnCsv.addEventListener("click", () => {
+      downloadFile(`blastradius-findings-${currentId || "unknown"}-${Date.now()}.csv`, buildCsv(), "text/csv");
+    });
     const btnExport = $("#btnExport");
     if (btnExport) btnExport.addEventListener("click", () => {
       const payload = buildAuditPayload();
@@ -1225,12 +1298,124 @@ ${payload.proposal.safeRemediation}
     if (btnClose) btnClose.addEventListener("click", closeModal);
     const backdrop = $("#auditModal");
     if (backdrop) backdrop.addEventListener("click", e => { if (e.target === backdrop) closeModal(); });
-    document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") { closeModal(); return; }
+      // aria-modal promises the dialog keeps focus: cycle Tab inside it.
+      if (e.key !== "Tab" || !backdrop || !backdrop.classList.contains("open")) return;
+      const items = [...backdrop.querySelectorAll("button, [href], [tabindex]")]
+        .filter(el => !el.disabled && el.getAttribute("tabindex") !== "-1" && el.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || !backdrop.contains(active))) {
+        last.focus(); e.preventDefault();
+      } else if (!e.shiftKey && (active === last || !backdrop.contains(active))) {
+        first.focus(); e.preventDefault();
+      }
+    });
+
+    wireShortcuts();
 
     let resizeTimer = null;
     window.addEventListener("resize", () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => { renderTopology(); startDryRunAnimation(); }, 160);
+    });
+  }
+
+  // ---- Single-key shortcuts (WCAG 2.1.4) ---------------------------------
+  // The master switch lives in the header and is persisted. When off, no
+  // bare letter or digit triggers a command anywhere on the page.
+  let shortcutsOn = true;
+  const SHORTCUT_PREF = "brz.shortcuts";
+
+  function readShortcutPref() {
+    try { return window.localStorage.getItem(SHORTCUT_PREF) !== "off"; }
+    catch (_) { return true; }
+  }
+
+  // Discoverability: the key each control answers to travels with it, and
+  // is removed whenever the shortcuts are switched off so assistive tech
+  // never announces a dead key.
+  const SHORTCUT_HINTS = {
+    btnDryRun: "r", btnReplayDryRun: "r", btnSafeFix: "c",
+    btnExportJson: "e", btnComposer: "5"
+  };
+
+  function applyKeyHints() {
+    for (const [id, key] of Object.entries(SHORTCUT_HINTS)) {
+      const b = $("#" + id);
+      if (b) {
+        if (shortcutsOn) b.setAttribute("aria-keyshortcuts", key);
+        else b.removeAttribute("aria-keyshortcuts");
+      }
+    }
+    $$(".scenario-card").forEach((card, i) => {
+      if (card.dataset && card.dataset.id !== "custom") {
+        if (shortcutsOn) card.setAttribute("aria-keyshortcuts", String(i + 1));
+        else card.removeAttribute("aria-keyshortcuts");
+      }
+    });
+  }
+
+  function syncShortcutToggle() {
+    const btn = $("#btnShortcuts");
+    const state = $("#btnShortcutsState");
+    if (btn) {
+      btn.setAttribute("aria-pressed", shortcutsOn ? "true" : "false");
+      btn.classList.toggle("is-on", shortcutsOn);
+    }
+    if (state) state.textContent = shortcutsOn ? "on" : "off";
+    applyKeyHints();
+  }
+
+  function setShortcuts(on, silent) {
+    shortcutsOn = !!on;
+    try { window.localStorage.setItem(SHORTCUT_PREF, shortcutsOn ? "on" : "off"); }
+    catch (_) { /* storage can be denied; the toggle still works per-session */ }
+    syncShortcutToggle();
+    if (!silent) toast(`Single-key shortcuts ${shortcutsOn ? "on" : "off"}`);
+  }
+
+  function runShortcutAction(action) {
+    const cardIdx = { "scenario-1": 0, "scenario-2": 1, "scenario-3": 2, "scenario-4": 3 };
+    if (action === "scenario-custom") { selectScenario("custom"); return; }
+    if (action in cardIdx) {
+      const cards = $$(".scenario-card");
+      const card = cards[cardIdx[action]];
+      if (card && card.dataset && card.dataset.id && card.dataset.id !== "custom") {
+        selectScenario(card.dataset.id);
+      }
+      return;
+    }
+    if (action === "contain") {
+      if (hasSafePlan()) applySafeFix();
+      else toast("No safe plan for a custom scenario");
+      return;
+    }
+    if (action === "replay") { startDryRunAnimation(); toast("Dry-run replayed with the same seed"); return; }
+    if (action === "export-json") {
+      downloadFile(`blastradius-audit-${currentId || "unknown"}-${Date.now()}.json`,
+        JSON.stringify(buildAuditPayload(), null, 2), "application/json");
+    }
+  }
+
+  function wireShortcuts() {
+    shortcutsOn = readShortcutPref();
+    syncShortcutToggle();
+    const btn = $("#btnShortcuts");
+    if (btn) btn.addEventListener("click", () => setShortcuts(!shortcutsOn));
+
+    document.addEventListener("keydown", e => {
+      if (!shortcutsOn || e.defaultPrevented) return;
+      const modal = $("#auditModal");
+      if (modal && modal.classList.contains("open")) return;
+      const S = window.BlastShortcuts;
+      if (!S || S.isEditableTarget(e.target)) return;
+      const action = S.actionForKey(e);
+      if (!action) return;
+      e.preventDefault();
+      runShortcutAction(action);
     });
   }
 

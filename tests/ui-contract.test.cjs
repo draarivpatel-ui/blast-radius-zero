@@ -38,11 +38,11 @@ test("UI 03: every aria-controls, aria-labelledby and aria-label target resolves
   for (const ref of controls.concat(labelled)) assert.ok(set.has(ref), `missing #${ref}`);
 });
 
-test("UI 04: all six shipped scripts load in dependency order", () => {
+test("UI 04: all seven shipped scripts load in dependency order", () => {
   const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
   assert.deepEqual(scripts, [
     "js/manifest-gate.js", "js/policy-engine.js", "js/telemetry.js",
-    "js/scenarios.js", "js/app.js", "js/vultr-sandbox.js"
+    "js/scenarios.js", "js/shortcuts.js", "js/app.js", "js/vultr-sandbox.js"
   ]);
   for (const rel of scripts) assert.ok(fs.existsSync(path.join(ROOT, rel)), `${rel} missing`);
 });
@@ -57,7 +57,7 @@ const BUTTONS = ["btnDryRun", "btnExport", "btnComposer", "btnResetProposal",
   "btnCopyProposal", "btnSafeFix", "btnCopyDiff", "btnInjectRm", "btnInjectDrop",
   "btnInjectIam", "btnInjectExfil", "btnReplayDryRun", "btnExportJson",
   "btnExportMd", "btnExportSarif", "btnPreviewAudit", "btnCloseModal",
-  "manifest-check"];
+  "manifest-check", "btnExportCsv", "btnShortcuts"];
 
 test("UI 06: every button in the studio is present", () => {
   const set = new Set(ids());

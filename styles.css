@@ -81,6 +81,7 @@ code, pre, kbd, samp { font-family: var(--mono); }
 .btn-sm { min-height: 30px; padding: 0 10px; font-size: 12.5px; gap: 6px; }
 .btn-sm .ico { width: 14px; height: 14px; }
 .btn-ghost { background: transparent; }
+.btn-ghost.is-on { border-color: var(--line-2); color: var(--text); background: var(--surface-3); }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn-primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
 .btn-safe { background: var(--allow-bg); border-color: var(--allow-line); color: var(--allow-2); }

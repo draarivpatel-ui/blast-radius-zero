@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>BlastRadius Zero - Agent Blast-Radius Firewall</title>
@@ -32,6 +32,11 @@
     </div>
   </div>
   <div class="topbar-actions">
+    <button type="button" class="btn btn-ghost" id="btnShortcuts" aria-pressed="true"
+      title="Single-key shortcuts: 1-5 pick a scenario, C applies the safe plan, R replays the dry-run, E exports the JSON audit. Turn off to free every letter key.">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M19 10h.01M7 14h10"/></svg>
+      Keys: <span id="btnShortcutsState">on</span>
+    </button>
     <button type="button" class="btn btn-ghost" id="btnDryRun">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7V5z"/></svg>
       Replay dry-run
@@ -239,6 +244,7 @@
           <button type="button" class="btn btn-ghost btn-sm" id="btnExportJson"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>JSON</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btnExportMd"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>Markdown</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btnExportSarif"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>SARIF</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnExportCsv"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>CSV</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btnPreviewAudit" aria-expanded="false" aria-controls="auditPreview"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Preview</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btnPreviewSarif" aria-expanded="false" aria-controls="auditPreview">SARIF view</button>
         </div>
@@ -294,6 +300,7 @@
 <script src="js/policy-engine.js"></script>
 <script src="js/telemetry.js"></script>
 <script src="js/scenarios.js"></script>
+<script src="js/shortcuts.js"></script>
 <script src="js/app.js"></script>
 <script src="js/vultr-sandbox.js"></script>
 </body>

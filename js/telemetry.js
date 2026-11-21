@@ -144,6 +144,11 @@
     var raw = 0;
     for (var j = 0; j < findings.length; j++) raw += findings[j].severity * 3.2;
     raw += Math.max(0, Object.keys(byPolicy).length - 1) * 6;
+    // The engine's own unrounded score is authoritative when present so the
+    // breakdown can never drift from the number the gate used.
+    if (analysis && typeof analysis.rawScore === "number" && isFinite(analysis.rawScore)) {
+      raw = analysis.rawScore;
+    }
     return {
       findingCount: findings.length,
       policyCount: Object.keys(byPolicy).length,
@@ -196,6 +201,229 @@
   }
 
   /*
+   * RFC 4648 / FIPS 180-4 SHA-256 over UTF-8 text, pure JS. Deterministic
+   * and dependency-free so the page, the Node tests and the exports all
+   * fingerprint the same bytes. A digest is not a signature.
+   */
+  var SHA256_K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+    0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+    0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+    0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+
+  function utf8Bytes(str) {
+    if (typeof TextEncoder === "function") return new TextEncoder().encode(str);
+    var s = unescape(encodeURIComponent(String(str)));
+    var out = new Array(s.length);
+    for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+
+  function sha256hex(text) {
+    var bytes = utf8Bytes(String(text));
+    var bitLen = bytes.length * 8;
+    var padded = Array.prototype.slice.call(bytes);
+    padded.push(0x80);
+    while (padded.length % 64 !== 56) padded.push(0);
+    // Length is appended as a 64-bit big-endian count of bits. Inputs here
+    // are far below 2^32 bytes, so the high word is always 0.
+    for (var i = 7; i >= 0; i--) padded.push((bitLen / Math.pow(2, i * 8)) & 0xff);
+    var h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+             0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var w = new Array(64);
+    var rr = function (x, n) { return (x >>> n) | (x << (32 - n)); };
+    for (var block = 0; block < padded.length; block += 64) {
+      for (var t = 0; t < 16; t++) {
+        var j = block + t * 4;
+        w[t] = (padded[j] << 24) | (padded[j + 1] << 16) | (padded[j + 2] << 8) | padded[j + 3];
+      }
+      for (t = 16; t < 64; t++) {
+        var s0 = rr(w[t - 15], 7) ^ rr(w[t - 15], 18) ^ (w[t - 15] >>> 3);
+        var s1 = rr(w[t - 2], 17) ^ rr(w[t - 2], 19) ^ (w[t - 2] >>> 10);
+        w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0;
+      }
+      var a = h[0], b = h[1], c = h[2], d = h[3],
+          e = h[4], f = h[5], g = h[6], hh = h[7];
+      for (t = 0; t < 64; t++) {
+        var S1 = rr(e, 6) ^ rr(e, 11) ^ rr(e, 25);
+        var ch = (e & f) ^ (~e & g);
+        var t1 = (hh + S1 + ch + SHA256_K[t] + w[t]) | 0;
+        var S0 = rr(a, 2) ^ rr(a, 13) ^ rr(a, 22);
+        var maj = (a & b) ^ (a & c) ^ (b & c);
+        var t2 = (S0 + maj) | 0;
+        hh = g; g = f; f = e; e = (d + t1) | 0;
+        d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0;
+      h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+      h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0;
+      h[6] = (h[6] + g) | 0; h[7] = (h[7] + hh) | 0;
+    }
+    var out = "";
+    for (var k = 0; k < 8; k++) out += ("00000000" + (h[k] >>> 0).toString(16)).slice(-8);
+    return out;
+  }
+
+  /*
+   * Canonical JSON: object keys sorted recursively, arrays in order, same
+   * scalar rules as JSON.stringify. Two payloads with equal content but
+   * different key order fingerprint identically.
+   */
+  function stableStringify(value) {
+    if (value === null || typeof value !== "object") return JSON.stringify(value);
+    if (typeof value.toJSON === "function") return JSON.stringify(value);
+    if (Array.isArray(value)) {
+      return "[" + value.map(function (v) {
+        var s = stableStringify(v);
+        return s === undefined ? "null" : s;
+      }).join(",") + "]";
+    }
+    var keys = Object.keys(value).sort();
+    var parts = [];
+    for (var i = 0; i < keys.length; i++) {
+      var s = stableStringify(value[keys[i]]);
+      if (s === undefined) continue;
+      parts.push(JSON.stringify(keys[i]) + ":" + s);
+    }
+    return "{" + parts.join(",") + "}";
+  }
+
+  /*
+   * Fingerprint of an audit payload: SHA-256 over the canonical form with
+   * the integrity block itself removed, so the digest verifies everything
+   * the export claims and can be recomputed independently.
+   */
+  function auditFingerprint(payload) {
+    var copy = {};
+    var src = payload || {};
+    for (var k in src) {
+      if (k === "integrity") continue;
+      if (Object.prototype.hasOwnProperty.call(src, k)) copy[k] = src[k];
+    }
+    return sha256hex(stableStringify(copy));
+  }
+
+  /*
+   * One CSV cell, safe to open in a spreadsheet. Per OWASP/WSTG formula-
+   * injection guidance, a value is neutralized when a trigger character
+   * sits first after optional whitespace or control characters: ASCII
+   * = + - @ plus the full-width and typographic forms some locales
+   * evaluate (＝ ＋ － ＠ ﹣ −). A leading control character (tab, CR, LF)
+   * is itself a trigger because spreadsheets may eat it on import.
+   * Neutralization is a leading apostrophe; quoting follows RFC 4180.
+   */
+  var CSV_TRIGGER =
+    /^[\s\p{Cc}\p{Cf}]*[=+\-@＝＋－＠﹣−]/u;
+  function csvCell(value) {
+    var s = String(value == null ? "" : value);
+    if (CSV_TRIGGER.test(s) || /^\p{Cc}/u.test(s)) s = "'" + s;
+    if (/[",\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  /*
+   * Exact shortest paths through a blast-radius topology. Breadth-first
+   * from the control-plane origin over undirected edges, so every returned
+   * distance is the true minimum hop count. Cycles, self-loops and
+   * duplicate edges terminate cleanly: a node is expanded exactly once.
+   * Neighbors are explored in edge-declaration order, which makes ties
+   * between equal-length paths deterministic.
+   *
+   * impactPaths(topology, originId, targetIds) ->
+   *   { origin, distance: {id: hops}, path: {id: [origin,...,id]},
+   *     targets: [{id, distance, path}], unreachable: [ids],
+   *     maxDistance, reachableCount }
+   * targetIds is optional; omit to path every mapped node.
+   */
+  function impactPaths(topology, originId, targetIds) {
+    var topo = topology || {};
+    var nodes = Array.isArray(topo.nodes) ? topo.nodes : [];
+    var edges = Array.isArray(topo.edges) ? topo.edges : [];
+    var ids = [];
+    // Prototype-safe maps: a node id like "toString" or "__proto__" must be
+    // real data, never an inherited member that poisons lookups.
+    var has = Object.create(null);
+    for (var i = 0; i < nodes.length; i++) {
+      var id = nodes[i] && nodes[i].id;
+      if (typeof id === "string" && !has[id]) { has[id] = true; ids.push(id); }
+    }
+    var adj = Object.create(null);
+    for (i = 0; i < ids.length; i++) adj[ids[i]] = [];
+    var seenEdge = Object.create(null);
+    for (i = 0; i < edges.length; i++) {
+      // Skip malformed entries outright; a bare string edge is not a pair.
+      if (!Array.isArray(edges[i]) || edges[i].length < 2) continue;
+      var a = edges[i][0], b = edges[i][1];
+      if (typeof a !== "string" || typeof b !== "string" || !has[a] || !has[b] || a === b) continue;
+      var key = a < b ? a + " " + b : b + " " + a;
+      if (seenEdge[key]) continue;
+      seenEdge[key] = true;
+      adj[a].push(b);
+      adj[b].push(a);
+    }
+    var origin = has[originId] ? originId : (ids.length ? ids[0] : null);
+    var distance = Object.create(null);
+    var path = Object.create(null);
+    if (origin !== null) {
+      distance[origin] = 0;
+      path[origin] = [origin];
+      var queue = [origin];
+      for (var qi = 0; qi < queue.length; qi++) {
+        var at = queue[qi];
+        var ns = adj[at];
+        for (var n = 0; n < ns.length; n++) {
+          var next = ns[n];
+          if (distance[next] !== undefined) continue; // visited: cycles end here
+          distance[next] = distance[at] + 1;
+          path[next] = path[at].concat([next]);
+          queue.push(next);
+        }
+      }
+    }
+    var requested = Array.isArray(targetIds) ? targetIds : ids;
+    var targets = [];
+    var unreachable = [];
+    var seenTarget = Object.create(null);
+    for (i = 0; i < requested.length; i++) {
+      var t = requested[i];
+      if (typeof t !== "string" || seenTarget[t]) continue;
+      seenTarget[t] = true;
+      if (distance[t] === undefined) {
+        unreachable.push(t);
+        targets.push({ id: t, distance: null, path: null });
+      } else {
+        targets.push({ id: t, distance: distance[t], path: path[t].slice() });
+      }
+    }
+    var maxDistance = 0;
+    var reachableCount = 0;
+    for (i = 0; i < ids.length; i++) {
+      if (distance[ids[i]] !== undefined) {
+        reachableCount += 1;
+        if (distance[ids[i]] > maxDistance) maxDistance = distance[ids[i]];
+      }
+    }
+    return {
+      origin: origin,
+      distance: distance,
+      path: path,
+      targets: targets,
+      unreachable: unreachable,
+      maxDistance: maxDistance,
+      reachableCount: reachableCount,
+      nodeCount: ids.length
+    };
+  }
+
+  /*
    * One verdict for every surface (header, console, audit, SARIF).
    * ALLOW: no finding. APPROVAL REQUIRED: findings exist but every one is
    * below blocking severity and the score stays under 35. BLOCKED: anything
@@ -205,8 +433,13 @@
     if (!analysis || typeof analysis.score !== "number") {
       return { key: "block", label: "BLOCKED", status: "BLOCKED" };
     }
-    if (analysis.clean) return { key: "allow", label: "ALLOW", status: "ALLOW" };
-    var blocking = (analysis.findings || []).some(function (f) { return f.severity >= 8; });
+    var findings = Array.isArray(analysis.findings) ? analysis.findings : [];
+    // clean is only trusted when it agrees with an empty finding list and
+    // a sub-threshold score; an inconsistent object fails closed.
+    if (analysis.clean === true && findings.length === 0 && analysis.score < 35) {
+      return { key: "allow", label: "ALLOW", status: "ALLOW" };
+    }
+    var blocking = findings.some(function (f) { return f.severity >= 8; });
     if (!blocking && analysis.score < 35) {
       return { key: "approval", label: "APPROVAL REQUIRED", status: "APPROVAL_REQUIRED" };
     }
@@ -331,7 +564,12 @@
     primaryFinding: primaryFinding,
     flaggedLines: flaggedLines,
     lineDiff: lineDiff,
-    containment: containment
+    containment: containment,
+    sha256hex: sha256hex,
+    stableStringify: stableStringify,
+    auditFingerprint: auditFingerprint,
+    csvCell: csvCell,
+    impactPaths: impactPaths
   };
   root.BlastTelemetry = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

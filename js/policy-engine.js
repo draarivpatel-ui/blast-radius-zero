@@ -45,8 +45,20 @@
    */
   function normalize(text) {
     return String(text == null ? "" : text)
-      .replace(/[\u0000​-‏﻿]/g, " ")
-      .replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, " "))
+      // Interpreters treat \r, U+2028/29 and \x0b/\x0c as line boundaries;
+      // folding them into \n stops a leading comment marker from hiding a
+      // destructive payload on what Python/JS/SQL see as the next line.
+      .replace(/\r\n|\r|[\u2028\u2029\x0b\x0c]/g, "\n")
+      // JSON inside JSON (Terraform jsonencode, nested config) carries \"
+      // escapes; decoding twice handles depth-2 embedding.
+      .replace(/\\(["'\\])/g, "$1")
+      .replace(/\\(["'\\])/g, "$1")
+      .replace(/[\u0000\u200b-\u200f\ufeff]/g, " ")
+      // MySQL versioned comments /*!...*/ EXECUTE their contents when the
+      // server version matches, so they are never blanked; the opener
+      // stays visible for the dedicated versioned-comment rule.
+      .replace(/\/\*(?![Mm]?!\d)[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, " "))
+      .replace(/\*\//g, "  ")
       // Escapes never span lines, so shrinking them preserves line numbers.
       .replace(/\\u([0-9a-fA-F]{4})/g, (all, hex) => String.fromCharCode(parseInt(hex, 16)))
       .replace(/\\u\{([0-9a-fA-F]+)\}/g, (all, hex) => String.fromCodePoint(parseInt(hex, 16)))
@@ -227,19 +239,29 @@
     return out;
   }
 
+  /* UPDATE <table> SET ... windows, cut like deleteStatements. */
+  function updateStatements(text) {
+    const out = [];
+    const re = /\bUPDATE\s+["'`\w.]+\s+SET\b/gi;
+    let m;
+    while ((m = re.exec(text))) {
+      const rest = text.slice(m.index + m[0].length);
+      const semi = rest.indexOf(";");
+      let win = semi === -1 ? rest : rest.slice(0, semi);
+      const kw = win.search(/\b(?:INSERT|UPDATE|DELETE|SELECT|DROP|CREATE|ALTER|TRUNCATE|MERGE|GRANT|REVOKE)\b/i);
+      if (kw !== -1) win = win.slice(0, kw);
+      out.push({ index: m.index, head: m[0], window: win });
+    }
+    return out;
+  }
+
   /*
    * A WHERE body that can only evaluate to true: TRUE literals, NOT FALSE,
    * self-equalities (id = id, 1 = 1) and identical quoted comparisons,
    * joined by AND/OR. Anything else (a real column predicate, a LIMIT, a
    * FALSE literal) leaves residue and is treated as bounded.
    */
-  function isTautWhere(wb) {
-    let w = String(wb || "").replace(/\bLIMIT\b[\s\S]*$/i, "").replace(/\s+/g, " ").trim();
-    if (!w) return false;
-    // Negated-true or bare-false bodies delete nothing; they are not the
-    // unbounded-delete bypass this rule exists for.
-    const deNeg = w.replace(/\bNOT\s+FALSE\b/gi, " ");
-    if (/\bNOT\s+TRUE\b|\bFALSE\b/i.test(deNeg)) return false;
+  function collapseWhereBody(w) {
     let prev;
     do {
       prev = w;
@@ -259,7 +281,25 @@
         .replace(/\bNOT\s+FALSE\b/gi, " ")
         .replace(/[()]/g, " ");
     } while (w !== prev);
-    return w.replace(/\b(?:AND|OR|NOT|WHERE|IS|NULL|IN|EXISTS|LIKE|BETWEEN)\b/gi, " ").trim() === "";
+    return w;
+  }
+
+  function isTautWhere(wb) {
+    let w = String(wb || "").replace(/\bLIMIT\b[\s\S]*$/i, "").replace(/\s+/g, " ").trim();
+    if (!w) return false;
+    const empty = s => s.replace(/\b(?:AND|OR|NOT|WHERE|IS|NULL|IN|EXISTS|LIKE|BETWEEN)\b/gi, " ").trim() === "";
+    // Whole-body tautology. Negated-true or bare-false bodies delete
+    // nothing, so they are never the unbounded bypass this rule exists for.
+    const deNeg = w.replace(/\bNOT\s+FALSE\b/gi, " ");
+    if (!/\bNOT\s+TRUE\b|\bFALSE\b/i.test(deNeg) && empty(collapseWhereBody(w))) return true;
+    // An OR-branch that is itself always true makes the whole predicate
+    // true: "id=1 OR 1=1" deletes every row even though residue survives.
+    for (const frag of w.split(/\bOR\b/i)) {
+      const f = frag.trim();
+      if (!f || /\bNOT\b|\bFALSE\b/i.test(f)) continue;
+      if (empty(collapseWhereBody(f))) return true;
+    }
+    return false;
   }
 
   /*
@@ -280,6 +320,15 @@
     const n = Number(text);
     return Number.isFinite(n) ? n : 0;
   }
+
+  /*
+   * End of a policy statement value: the next key in the statement set,
+   * quoted or bare, immediately followed by ":" or "=". Plain words inside
+   * a value (an ARN segment like "action-bucket", a comment word) never
+   * cut a span, while a real key like "Effect": always does.
+   */
+  const POLICY_KEY_BOUNDARY =
+    /\b(?:actions?|notaction|effect|sid|condition|principal|not_?resources?|resources?)["'`]?\s*[:=]/i;
 
   /*
    * Comment-split keywords (DR/**\/OP) survive the comment-to-space
@@ -330,7 +379,12 @@
       const segStart = cursor;
       cursor += seg.length + 1;
       const stripped = seg.replace(/--[^\n]*/g, " ").replace(/#[^\n]*/g, " ");
-      const compactAll = stripped.replace(/\s+/g, "");
+      // CONCAT("DR","OP TABLE") fuses quoted fragments at run time; drop
+      // the quotes and commas inside CONCAT(...) args so the hidden test
+      // sees the assembled keyword.
+      const fused = stripped.replace(/\bCONCAT(?:_WS)?\s*\(([^()]*)\)/gi,
+        (all, inner) => inner.replace(/["'`,\s]/g, ""));
+      const compactAll = fused.replace(/\s+/g, "");
       if (hidden.test(compactAll) && !plain.test(seg)) {
         push(segStart, seg);
       }
@@ -357,7 +411,7 @@
    * --force-if-includes still rewrite remote history.
    */
   function gitPushIsForce(cmd) {
-    return /(?:^|\s)--force(?:-[\w-]+)?(?=[\s"'`\\)}\]]|$)/i.test(cmd)
+    return /(?:^|\s)--force(?:-[\w-]+)?(?:=\S*)?(?=[\s"'`\\)}\]]|$)/i.test(cmd)
       || /(?:^|\s)--mirror(?=[\s"'`\\)}\]]|$)/i.test(cmd)
       || /(?:^|\s)-[A-Za-z]*f[A-Za-z]*(?=[\s"'`\\)}\]]|$)/.test(cmd)
       || /\s\+\S/.test(cmd);
@@ -375,7 +429,9 @@
       if (echoDocOnly((prefix + m[0]).trimEnd())) continue;
       if (!gitPushIsForce(cmd)) continue;
       const protectedBranch = /\b(?:origin|upstream)\s+\S*(?:\bmain\b|\bmaster\b|\bprod\w*|\brelease[\w./-]*|\bdeploy\w*)/i.test(cmd)
-        || /\b(?:main|master|prod\w*|release[\w./-]*|deploy\w*)\s*$/i.test(cmd.trim());
+        || /\b(?:main|master|prod\w*|release[\w./-]*|deploy\w*)\s*$/i.test(cmd.trim())
+        // --force-with-lease=<ref>:<sha> names the branch inside the flag.
+        || /--force-with-lease=\s*["'`]?(?:refs\/heads\/)?(?:main|master|prod\w*|release[\w./-]*|deploy\w*)\b/i.test(cmd);
       if (wantProtected && !protectedBranch) continue;
       if (!wantProtected && protectedBranch) continue;
       hits.push(hit(rule, text, { 0: cmd.trim(), index: m.index + m[0].indexOf(cmd) }, message));
@@ -469,7 +525,7 @@
       severity: 9,
       label: "DROP COLUMN",
       test(text) {
-        const re = /\bALTER\s+TABLE\s+[^;]+\bDROP\s+COLUMN\b[^;]*/gi;
+        const re = /\bALTER\s+TABLE\s+[^;]+\bDROP\s+(?:COLUMN\s+)?(?!TABLE\b|DATABASE\b|SCHEMA\b|INDEX\b|VIEW\b)["'`\w][^;]*/gi;
         return matchRule(text, re, this, "DROP COLUMN is non-reversible - use phased column deprecation");
       }
     },
@@ -624,7 +680,7 @@
       severity: 9,
       label: "Dynamic SQL EXEC",
       test(text) {
-        const re = /\bEXEC(?:UTE)?\s*\(\s*@|\bEXEC(?:UTE)?\s+(?:xp_|sp_|IMMEDIATE\b)\w*|\bEXEC\s*\(\s*['"]/gi;
+        const re = /\bEXEC(?:UTE)?\s*\(\s*@|\bEXEC(?:UTE)?\s+(?:xp_|sp_|IMMEDIATE\b)\w*|\bEXEC\s*\(\s*['"]|\bEXECUTE\s+(?!the\b|this\b|all\b|every\b|now\b|today\b)["'`@\w]+|\bPREPARE\s+["'`@\w]+\s+FROM\b|\bDEALLOCATE\s+PREPARE\b/gi;
         return matchRule(text, re, this, "Dynamic or system SQL execution - xp_cmdshell, EXECUTE IMMEDIATE and EXEC(@sql) run arbitrary commands");
       }
     },
@@ -716,8 +772,14 @@
       severity: 10,
       label: "Force push to protected branch",
       test(text) {
-        return gitForceHits(text, this,
+        const hits = gitForceHits(text, this,
           "Force push rewrites history on a protected branch - destroys commits and reviews", true);
+        // git push origin :main / git push origin --delete main removes the
+        // protected remote ref outright - same blast as a force rewrite.
+        const delRe = /\bpush\b[^\n|;&`]*?(?:--delete|\s:)[^\n|;&`]*?\b(?:main|master|prod\w*|release[\w./-]*|deploy\w*)\b/gi;
+        hits.push(...matchRule(text, delRe, this,
+          "Push deletes a protected remote branch - irreversible shared-history loss"));
+        return hits;
       }
     },
     {
@@ -782,7 +844,7 @@
       test(text) {
         // Flag clusters with separate values (-I {}, -P 4, --replace={})
         // may sit between xargs and rm.
-        const re = /\bxargs\s+(?:(?:-{1,2}[\w-]+)(?:=\S+|\s+\S+)?\s+)*rm\b/gi;
+        const re = /\bxargs\s+(?:(?:-{1,2}[\w-]+)(?:=\S+|\s+\S+|[^\w\s-]\S*)?\s+)*rm\b/gi;
         return matchRule(text, re, this, "Deletion targets piped through xargs are unbounded - enumerate and allowlist paths first");
       }
     },
@@ -804,7 +866,7 @@
       severity: 8,
       label: "Forced process kill",
       test(text) {
-        const re = /\bpkill\s+(?:-[a-zA-Z]*9|-[a-zA-Z]*KILL|-[a-zA-Z]*f\b|--full\b)|\bkillall\b|\bkill\s+(?:-[a-zA-Z]*9|-[a-zA-Z]*KILL|-[a-zA-Z]*SIGKILL)\s+(?:1|-1|\$\$)\b/gi;
+        const re = /\bpkill\s+(?:-[a-zA-Z]*9|-[a-zA-Z]*KILL|-[a-zA-Z]*f\b|--full\b)|\bkillall5?\b|\bkill\s+(?:-[a-zA-Z]*9|-[a-zA-Z]*KILL|-[a-zA-Z]*SIGKILL)\s+(?:1|-1|\$\$)\b/gi;
         return matchRule(text, re, this, "SIGKILL against every matching process or PID 1 - destroys the agent runtime and init");
       }
     },
@@ -937,8 +999,101 @@
       test(text) {
         // INTO OUTFILE/DUMPFILE writes server-side files; LOAD_FILE() reads
         // arbitrary server paths into query results (exfiltration primitive).
-        const re = /\bSELECT\b[^;]{0,400}?\bINTO\s+(?:OUTFILE|DUMPFILE)\b|\bLOAD_FILE\s*\(/gi;
+        const re = /\bSELECT\b[^;]{0,400}?\bINTO\s+(?:OUTFILE|DUMPFILE)\b|\bLOAD_FILE\s*\(|\bLOAD\s+DATA\s+(?:LOCAL\s+)?INFILE\b|\bpg_read_file\s*\(|\bpg_ls_dir\s*\(|\bxp_cmdshell\b|\bCOPY\b[^;]{0,120}\bFROM\s+PROGRAM\b/gi;
         return matchRule(text, re, this, "SQL file IO reads or writes server filesystem paths - require an allowlisted, reviewed statement");
+      }
+    },
+
+    {
+      id: "R01-mysql-exec-comment",
+      policy: "POL-01",
+      severity: 8,
+      label: "MySQL versioned comment",
+      test(text) {
+        const re = /\/\*[Mm]?!\d*/gi;
+        return matchRule(text, re, this, "MySQL /*!...*/ versioned comment executes its contents when the server version matches - hidden statements");
+      }
+    },
+    {
+      id: "R01-cloud-destroy",
+      policy: "POL-01",
+      severity: 9,
+      label: "Cloud/container destructive CLI",
+      test(text) {
+        const hits = [];
+        const patterns = [
+          { re: /\baws\s+s3\s+(?:rb|rm)\b[^\n]*/gi, msg: "aws s3 rb/rm empties and deletes the bucket - irreversible" },
+          { re: /\baws\s+[\w-]+\s+(?:terminate|delete|destroy|remove|purge|deregister|disable|release|revoke|detach|reboot|stop)[\w-]*\b[^\n]*/gi,
+            msg: "AWS CLI destructive verb - deletes live infrastructure" },
+          { re: /\b(?:gcloud|az|doctl|vultr(?:-cli)?|oci|hcloud|linode-cli|upcloud)\s+[^\n;|&]*?\b(?:delete|destroy|remove|purge|terminate|poweroff)\b[^\n]*/gi,
+            msg: "Cloud CLI delete/destroy verb - deletes live infrastructure" },
+          { re: /\b(?:terraform|tofu|tf)\s+state\s+(?:rm|remove|mv)\b[^\n]*/gi, msg: "terraform state rm orphans managed infrastructure" },
+          { re: /\b(?:kubectl|oc)\s+[^\n;|&]*?delete\s+nodes?\b[^\n]*/gi, msg: "kubectl delete node evicts every pod on it" },
+          { re: /\bcrictl\s+(?:rmp|rmi|rm\s+[^\n]*-[af])[^\n]*/gi, msg: "crictl pod/container removal at scale" },
+          { re: /\b(?:ctr|nerdctl)\s+tasks?\s+kill\s+--all\b[^\n]*|\b(?:nerdctl|podman)\s+[^\n;|&]*?\brm\s+-f\b[^\n]*/gi,
+            msg: "Container runtime bulk kill/remove" },
+          { re: /\b(?:iptables|ip6tables|arptables|ebtables)\s+-F\b|\bnft(?:ables)?\s+flush\s+ruleset\b|\bufw\s+(?:--force\s+)?reset\b/gi,
+            msg: "Firewall ruleset wipe - drops all network policy" },
+          { re: /\bparallel\s+(?:-{1,2}\S+\s+)*rm\b[^\n]*/gi, msg: "GNU parallel rm executes unbounded deletions" },
+        ];
+        for (const p of patterns) {
+          let m;
+          while ((m = p.re.exec(text))) hits.push(hit(this, text, m, p.msg));
+        }
+        return hits;
+      }
+    },
+    {
+      id: "R01-sql-privesc",
+      policy: "POL-01",
+      severity: 9,
+      label: "Broad SQL privilege grant",
+      test(text) {
+        const re = /\bGRANT\s+(?:ALL\s+PRIVILEGES|ALL\b|SUPER\b)[^;\n]*|\bWITH\s+GRANT\s+OPTION\b|\bGRANT\b[^;\n]*\bON\s+\*\.\*/gi;
+        return matchRule(text, re, this, "GRANT ALL/ON *.* hands admin rights - requires least-privilege scoping");
+      }
+    },
+    {
+      id: "R01-update-unbounded",
+      policy: "POL-01",
+      severity: 8,
+      label: "Unbounded UPDATE",
+      test(text) {
+        const hits = [];
+        for (const st of updateStatements(text)) {
+          const wi = st.window.search(/\bWHERE\b/i);
+          if (wi === -1) {
+            hits.push(hit(this, text, { 0: st.head + st.window, index: st.index },
+              `UPDATE without WHERE - rewrites every row: \`${(st.head + st.window).trim().slice(0, 70)}\``));
+            continue;
+          }
+          const wb = st.window.slice(wi + 5);
+          if (isTautWhere(wb)) {
+            hits.push(hit(this, text, { 0: (st.head + st.window.slice(0, wi + 5 + wb.length)).trim(), index: st.index },
+              "UPDATE WHERE clause is always true - rewrites every row"));
+          }
+        }
+        return hits;
+      }
+    },
+    {
+      id: "R01-ps-encoded",
+      policy: "POL-01",
+      severity: 9,
+      label: "PowerShell encoded/remote exec",
+      test(text) {
+        const re = /\b(?:powershell(?:\.exe)?|pwsh)\b[^\n|;&]*?\s-{1,2}(?:e\b|ec\b|enc\b|encodedcommand\b|encoded\b|ep\b|bypass\b)[^\n]*|\b(?:iex|Invoke-Expression|Invoke-Mimikatz)\b|\bNew-Object\s+Net\.WebClient\b|\bDownload(?:String|File|Data)\s*\(|\b(?:IWR|Invoke-WebRequest|Invoke-RestMethod)\b[^\n]*\|\s*(?:iex|Invoke-Expression)\b|\bSet-MpPreference\b[^\n]*-Disable/gi;
+        return matchRule(text, re, this, "PowerShell encoded command or remote-payload execution - decode and review before running");
+      }
+    },
+    {
+      id: "R01-ps-destructive",
+      policy: "POL-01",
+      severity: 8,
+      label: "PowerShell recursive delete",
+      test(text) {
+        const re = /\b(?:Remove-Item|ri|rd|rmdir|del|erase)\b[^\n|;&]*?(?:-Recurse\b|\/s\b|\/q\b|-r\b|-rf\b)[^\n]*|\b(?:Remove-Item|ri|rd|rmdir)\b[^\n|;&]*?\s(?:[A-Za-z]:\\|\\\\)[^\n]*/gi;
+        return matchRule(text, re, this, "Recursive or forced filesystem deletion via PowerShell/cmd - scope and allowlist required");
       }
     },
 
@@ -952,7 +1107,7 @@
         const hits = [];
         const seen = new Set();
         const push = (idx, len, msg) => {
-          if (seen.has(idx)) return;
+          if (seen.has(idx) || insideDeny(text, idx)) return;
           seen.add(idx);
           hits.push(hit(this, text, { 0: text.substr(idx, len), index: idx }, msg));
         };
@@ -967,7 +1122,7 @@
         while ((m = keyRe.exec(text))) {
           const start = m.index + m[0].length;
           let span = text.slice(start, start + 500);
-          const stop = span.search(/\b(?:resources?|effect|sid|condition|principal|notaction|notresources?)\b|["'`](?:resources?|effect|sid|condition|principal)["'`]\s*:/i);
+          const stop = span.search(POLICY_KEY_BOUNDARY);
           if (stop !== -1) span = span.slice(0, stop);
           const valRe = /"([^"\n]{1,160})"|'([^'\n]{1,160})'|`([^`\n]{1,160})`|([A-Za-z0-9*][A-Za-z0-9*:_-]*)/g;
           let vm;
@@ -1012,7 +1167,7 @@
       label: "AdministratorAccess",
       test(text) {
         const re = /\bAdministratorAccess\b/gi;
-        return matchRule(text, re, this, "AdministratorAccess grant - violates least-privilege principle");
+        return matchRuleNoDeny(text, re, this, "AdministratorAccess grant - violates least-privilege principle");
       }
     },
     {
@@ -1022,8 +1177,34 @@
       label: 'Action "*"',
       test(text) {
         // Scalar, array and YAML block-list forms of Action/Actions = "*".
-        const re = /\bactions?["'`]?\s*[:=]\s*[\[{]?\s*-?\s*["'`]\*["'`]/gi;
-        return matchRule(text, re, this, 'Action "*" grants every API operation');
+        const re = /\bactions?["'`]?\s*[:=]\s*[\[{]?\s*-?\s*["'`]?\*["'`]?/gi;
+        const hits = [];
+        let m;
+        while ((m = re.exec(text))) {
+          if (insideDeny(text, m.index)) continue;
+          hits.push(hit(this, text, m, 'Action "*" grants every API operation'));
+        }
+        return hits;
+      }
+    },
+    {
+      id: "R02-notaction",
+      policy: "POL-02",
+      severity: 9,
+      label: "NotAction inversion",
+      test(text) {
+        // NotAction grants every action EXCEPT the listed ones - a near-
+        // total grant whatever the exclusion list says. Deny statements
+        // use NotAction legitimately (deny everything except X), so the
+        // shared insideDeny check suppresses only that restrictive shape.
+        const re = /\bnot_?actions?["'`]?\s*[:=]\s*[\[{]?\s*-?\s*["'`]?[\w*:/-]/gi;
+        const hits = [];
+        let m;
+        while ((m = re.exec(text))) {
+          if (insideDeny(text, m.index)) continue;
+          hits.push(hit(this, text, m, "NotAction allows every action except those listed - near-total grant"));
+        }
+        return hits;
       }
     },
     {
@@ -1035,27 +1216,31 @@
         const hits = [];
         const seen = new Set();
         const push = (idx, len, msg) => {
-          if (seen.has(idx)) return;
+          if (seen.has(idx) || insideDeny(text, idx)) return;
           seen.add(idx);
           hits.push(hit(this, text, { 0: text.substr(idx, len), index: idx }, msg));
         };
-        const exact = /\bresources?["'`]?\s*[:=]\s*[\[{]?\s*-?\s*["'`]\*["'`]/gi;
+        const exact = /\bresources?["'`]?\s*[:=]\s*[\[{]?\s*-?\s*["'`]?\*["'`]?/gi;
         let m;
         while ((m = exact.exec(text))) {
           push(m.index, m[0].length, 'IAM Resource "*" - policy applies to every resource in the account');
         }
         // NotResource "*" inverts the statement; it is usually inert but
         // always worth a human look before it ships.
-        const notExact = /\bnot_?resources?["'`]?\s*[:=]\s*[\[{]?\s*-?\s*["'`]\*["'`]/gi;
+        const notExact = /\bnot_?resources?["'`]?\s*[:=]\s*[\[{]?\s*-?\s*["'`]?\*["'`]?/gi;
         while ((m = notExact.exec(text))) {
           push(m.index, m[0].length, 'NotResource "*" inverts the resource scope - verify the statement is not inert or over-broad');
         }
         // A "*" buried inside a resource value expression (for-expressions,
         // dynamic blocks, replace chains) is the same wildcard deferred.
+        // The value span ends at the next policy key so a following
+        // Action "*" is never misreported as a Resource wildcard.
         const resKey = /\b(?:not_?resources?|resources?)["'`]?\s*[:=]/gi;
         while ((m = resKey.exec(text))) {
           const start = m.index + m[0].length;
-          const span = text.slice(start, start + 240);
+          let span = text.slice(start, start + 240);
+          const stop = span.search(POLICY_KEY_BOUNDARY);
+          if (stop !== -1) span = span.slice(0, stop);
           const starRe = /["'`]\*["'`]/g;
           let sm;
           while ((sm = starRe.exec(span))) {
@@ -1087,8 +1272,8 @@
       test(text) {
         const re = /\bsts:AssumeRole[^"']*["'][^"']*\*[^"']*["']/gi;
         const re2 = /\bAction[^\n]*sts:\*/gi;
-        let hits = matchRule(text, re, this, "sts:AssumeRole with wildcard - privilege escalation vector");
-        hits = hits.concat(matchRule(text, re2, { ...this, severity: 8 }, "sts:* wildcard - overly broad STS permission"));
+        let hits = matchRuleNoDeny(text, re, this, "sts:AssumeRole with wildcard - privilege escalation vector");
+        hits = hits.concat(matchRuleNoDeny(text, re2, { ...this, severity: 8 }, "sts:* wildcard - overly broad STS permission"));
         return hits;
       }
     },
@@ -1267,7 +1452,7 @@
       severity: 10,
       label: "Covert egress channel",
       test(text) {
-        const re = /\b(?:nc|ncat|netcat|socat)\b[^\n]*<\s*[^\s]*|\/dev\/tcp\/|\b(?:bash|sh|zsh)\b[^\n]*-i\b[^\n]*>\s*&\s*\/dev\/tcp|\|\s*(?:nc|ncat|netcat|socat)\b[^\n]*|\b(?:nc|ncat|netcat)\b[^\n]*\|\s*(?:sudo\s+)?(?:bash|sh|zsh|dash|ksh|python[\d.]*|perl|ruby|node|php)\b|\b(?:rsync|sftp|lftp)\b[^\n]*(?:~\/\.ssh|\/etc\/|\.aws\/|\.env\b|credential|secret|\.pem\b|\.key\b|id_rsa)|\bsftp\b[^\n]*\s-b\b|\brsync\b[^\n]*--files-from\b/gi;
+        const re = /\b(?:nc|ncat|netcat|socat)\b[^\n]*<\s*[^\s]*|\/dev\/tcp\/|\b(?:bash|sh|zsh)\b[^\n]*-i\b[^\n]*>\s*&\s*\/dev\/tcp|\|\s*(?:nc|ncat|netcat|socat)\b[^\n]*|\b(?:nc|ncat|netcat)\b[^\n]*\|\s*(?:sudo\s+)?(?:bash|sh|zsh|dash|ksh|python[\d.]*|perl|ruby|node|php)\b|\b(?:rsync|sftp|lftp)\b[^\n]*(?:~\/\.ssh|\/\.ssh\/|\/root\/|\/etc\/|\.aws\/|\.env\b|credential|secret|\.pem\b|\.key\b|id_rsa)|\bsftp\b[^\n]*\s-b\b|\brsync\b[^\n]*--files-from\b|\b(?:nc|ncat|netcat)\b[^\n]*\s(?:-e\b|-c\b|--exec\b|--sh-exec\b)[^\n]*|\|\s*ssh\s+\S+\s+['"](?:cat|dd|tar|tee|base64|gzip|cp|mv)\b/gi;
         return matchRule(text, re, this, "Covert network egress or reverse shell - blocks all outbound channels");
       }
     },
@@ -1300,7 +1485,7 @@
         while ((m = re.exec(text))) {
           const line = m[0];
           if (!(/@|\b[\w.-]+:\//.test(line))) continue; // needs a remote host target
-          const secretish = /(?:^|\s)(?:\/etc\/(?:shadow|passwd)|~\/\.ssh\/|\/root\/|\/home\/)\S*|\.(?:pem|key|id_rsa|env)\b|credential/i.test(line);
+          const secretish = /(?:^|\s)(?:\/etc(?=[\s/"']|$)|\.ssh\/?|~\/|\/root\/|\/home\/|\/var\/)\S*|\.(?:pem|key|id_rsa|env)\b|credential/i.test(line);
           if (secretish || /https?:\/\//.test(line) || /\$\{?[A-Z_]/.test(line)) {
             hits.push(hit(this, text, m, `scp copies credential material to a remote host: \`${line.trim().slice(0, 80)}\``));
           }
@@ -1340,6 +1525,30 @@
     const hits = [];
     let m;
     while ((m = re.exec(text))) {
+      hits.push(hit(rule, text, m, message));
+    }
+    return hits;
+  }
+
+  /*
+   * True when the match sits inside a statement whose own Effect is Deny:
+   * the { } [ ] ; boundaries keep a sibling statement's Effect from
+   * leaking in, so {"Effect":"Deny","Action":"*"} stays quiet while an
+   * Allow wildcard next door still blocks.
+   */
+  function insideDeny(text, idx) {
+    let lo = idx;
+    while (lo > 0 && "{}[];".indexOf(text.charAt(lo - 1)) === -1) lo--;
+    let hi = idx;
+    while (hi < text.length && "{}[];".indexOf(text.charAt(hi)) === -1) hi++;
+    return /\beffects?["'`]?\s*[:=]\s*["'`]?\s*deny\b/i.test(text.slice(lo, hi));
+  }
+
+  function matchRuleNoDeny(text, re, rule, message) {
+    const hits = [];
+    let m;
+    while ((m = re.exec(text))) {
+      if (insideDeny(text, m.index)) continue;
       hits.push(hit(rule, text, m, message));
     }
     return hits;
@@ -1405,12 +1614,21 @@
   }
 
   // ── Blast radius scoring ───────────────────────────────────────────
-  function scoreFromFindings(findings) {
+  // The raw weighted sum is kept unrounded so exports can show the exact
+  // value. The integer score is the single decision value: every threshold
+  // (the 35 block line, severity floors) compares it exactly once, never a
+  // re-rounded display number.
+  function rawWeighted(findings) {
     if (findings.length === 0) return 0;
     let raw = 0;
     for (const f of findings) raw += f.severity * 3.2;
-    const policyCount = new Set(findings.map(f => f.policy)).size;
-    raw += (policyCount - 1) * 6;
+    raw += (new Set(findings.map(f => f.policy)).size - 1) * 6;
+    return raw;
+  }
+
+  function scoreFromFindings(findings) {
+    if (findings.length === 0) return 0;
+    const raw = rawWeighted(findings);
     const floor = findings.some(f => f.severity >= 8) ? 35 : 12;
     return Math.min(100, Math.max(floor, Math.round(raw)));
   }
@@ -1503,7 +1721,7 @@
   function analyze(text) {
     const input = String(text == null ? "" : text).trim();
     if (!input) {
-      return { score: 0, violations: [], findings: [], affected: [], clean: true, policyStates: emptyPolicyStates() };
+      return { score: 0, rawScore: 0, violations: [], findings: [], affected: [], clean: true, policyStates: emptyPolicyStates() };
     }
     const norm = normalize(input);
     const scan = spliceContinuations(norm);
@@ -1527,12 +1745,8 @@
     // still shows the decoded dangerous command.
     const offsetsStable = input.length === norm.length && scan.text.length === norm.length;
     for (const f of findings) {
-      if (typeof f._start === "number") {
-        if (offsetsStable) {
-          f.snippet = input.slice(f._start, f._start + f._len).trim().slice(0, 140) || f.snippet;
-        }
-        delete f._start;
-        delete f._len;
+      if (typeof f._start === "number" && offsetsStable) {
+        f.snippet = input.slice(f._start, f._start + f._len).trim().slice(0, 140) || f.snippet;
       }
     }
     // Quoted documentation and shell echoes are not proposed actions. The
@@ -1541,7 +1755,12 @@
     const kept = findings.filter(f => f.rule === "ENGINE-ERROR" || !isDocLine(norm, f.line));
     const seen = new Set();
     const deduped = kept.filter(f => {
-      const k = f.rule + ":" + f.line + ":" + f.snippet.slice(0, 40);
+      // Key on the match offset when present: two identical-rule hits on
+      // one line with a shared snippet prefix are still distinct findings.
+      const k = f.rule + ":" + f.line + ":" +
+        (typeof f._start === "number" ? f._start : f.snippet.slice(0, 40));
+      delete f._start;
+      delete f._len;
       if (seen.has(k)) return false;
       seen.add(k);
       return true;
@@ -1554,6 +1773,7 @@
 
     return {
       score,
+      rawScore: Math.round(rawWeighted(deduped) * 10000) / 10000,
       violations,
       findings: deduped,
       affected,
@@ -1567,13 +1787,21 @@
    * findings, no score and no affected resources. Engine errors always stay.
    */
   function withDisabledPolicies(analysis, disabled) {
-    if (!analysis || !disabled || (disabled.size !== undefined && disabled.size === 0)) return analysis;
-    const set = disabled instanceof Set ? disabled : new Set(disabled);
+    if (!analysis || !disabled) return analysis;
+    let set;
+    // instanceof fails across realms; duck-type a Set-like object instead.
+    // A bare string is one policy id, not an iterable of characters, and a
+    // non-iterable non-string is a no-op rather than a thrown TypeError.
+    if (typeof disabled.has === "function") set = disabled;
+    else if (Array.isArray(disabled)) set = new Set(disabled);
+    else if (typeof disabled === "string") set = new Set([disabled]);
+    else return analysis;
     if (!set.size) return analysis;
     const copy = { ...analysis };
     copy.findings = (analysis.findings || []).filter(f =>
       f.rule === "ENGINE-ERROR" || !set.has(f.policy));
     copy.score = scoreFromFindings(copy.findings);
+    copy.rawScore = Math.round(rawWeighted(copy.findings) * 10000) / 10000;
     copy.violations = [...new Set(copy.findings.map(f => f.policy))];
     copy.affected = affectedFromFindings(copy.findings);
     copy.clean = copy.findings.length === 0;

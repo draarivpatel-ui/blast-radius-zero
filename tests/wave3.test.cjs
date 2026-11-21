@@ -261,7 +261,7 @@ test("W3 07: ENGINE-ERROR findings get a consistent ruleIndex", () => {
   const src = appJs.slice(appJs.indexOf("function buildSarif"), appJs.indexOf("function buildMarkdown"));
   const sarif = vm.runInNewContext(`(${src})();`, {
     window: { BlastPolicy: { RULES: [{ id: "R01-rm-rf", label: "x", policy: "POL-01", severity: 10 }] },
-      BlastTelemetry: { verdict: () => ({ status: "BLOCKED" }) } },
+      BlastTelemetry: T },
     analysis, currentScenario: null, JSON, Math, Date, Map, Set,
   });
   const run = sarif.runs[0];

@@ -12,15 +12,22 @@
     JSON.stringify(Object.keys(x).sort()) === JSON.stringify([...expected].sort());
   const integer = (x, lo, hi) => Number.isSafeInteger(x) && x >= lo && x <= hi;
   function scopedPath(path, scope, includeRoot = true) {
-    if (typeof path !== "string" || path.length > 1024 || !path.startsWith("/") ||
+    // Count code points, not UTF-16 units, so the 1024 limit matches the
+    // Python gate's len() exactly on astral characters.
+    if (typeof path !== "string" || [...path].length > 1024 || !path.startsWith("/") ||
         /[\\\x00$*?~]/.test(path) || path.split("/").slice(1).some(p => ["", ".", ".."].includes(p))) return false;
     return (includeRoot && path === scope) || path.startsWith(scope + "/");
   }
   function decide(m) {
     const reasons = [];
-    if (!keys(m, ["version", "kind", "parameters"]) || m.version !== 1 ||
-        typeof m.kind !== "string" || !Object.hasOwn(fields, m.kind) ||
-        !keys(m.parameters, fields[m.kind])) return { allowed: false, rules: ["SCHEMA"] };
+    if (!object(m) || !keys(m, ["version", "kind", "parameters"]))
+      return { allowed: false, rules: ["SCHEMA"] };
+    // The Python gate keeps checking the kind rules after a bad version, so
+    // parity means appending SCHEMA and continuing, not returning early.
+    if (m.version !== 1) reasons.push("SCHEMA");
+    if (typeof m.kind !== "string" || !object(m.parameters) ||
+        !Object.hasOwn(fields, m.kind) || !keys(m.parameters, fields[m.kind]))
+      return { allowed: false, rules: ["SCHEMA"] };
     const p = m.parameters;
     switch (m.kind) {
       case "read":
