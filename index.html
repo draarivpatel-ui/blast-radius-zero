@@ -275,6 +275,79 @@
         <h2 id="hReceipt">Local analysis receipt</h2>
       </div>
     </section>
+
+    <section class="panel panel-wide" id="containmentLab" aria-labelledby="hLab">
+      <div class="panel-head">
+        <h2 id="hLab">Containment lab</h2>
+        <span class="tag">policy-gate comparator</span>
+      </div>
+      <p class="lab-summary" id="labSummary"></p>
+      <div class="lab-pickers">
+        <div class="control-group">
+          <span class="control-label" id="lblLabPreset">Incident preset</span>
+          <div class="chip-row" id="labPresets" role="group" aria-labelledby="lblLabPreset"></div>
+        </div>
+        <div class="control-group">
+          <span class="control-label" id="lblLabGuard">Containment guardrail</span>
+          <div class="chip-row" id="labGuards" role="group" aria-labelledby="lblLabGuard"></div>
+        </div>
+      </div>
+      <div class="lab-grid">
+        <div class="lab-left">
+          <div class="topo-svg-wrap lab-svg-wrap">
+            <svg class="lab-svg" id="labSvg" viewBox="0 0 900 340" role="group" aria-label="Propagation graph from the origin change to crown-jewel targets"></svg>
+          </div>
+          <div class="topo-foot">
+            <div class="topo-legend">
+              <span><i class="legend-dot is-hit"></i>In blast radius</span>
+              <span><i class="legend-dot is-contained"></i>Protected</span>
+              <span><i class="legend-dot"></i>Untouched</span>
+              <span><i class="legend-diamond"></i>Crown jewel</span>
+              <span><i class="legend-cut">×</i>Severed edge</span>
+            </div>
+            <p class="graph-note" id="labNote" aria-live="polite"></p>
+          </div>
+        </div>
+        <div class="lab-right">
+          <table class="lab-table" id="labTable" aria-label="Guardrail comparison">
+            <thead>
+              <tr><th>Guardrail</th><th>Gate</th><th>Score</th><th>Reached</th><th>Reduced</th><th>Crown</th><th>Escalation</th></tr>
+            </thead>
+            <tbody id="labTableBody"></tbody>
+          </table>
+          <div class="lab-detail" id="labDetail"></div>
+          <h3 class="lab-cuts-head">Top minimum-cut recommendations</h3>
+          <div class="lab-cuts" id="labCuts"></div>
+        </div>
+      </div>
+      <div class="brief-row">
+        <div class="export-row">
+          <button type="button" class="btn btn-ghost btn-sm" id="btnBriefJson"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>JSON brief</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnBriefCsv"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>CSV brief</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnBriefMd"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>Markdown brief</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnBriefVerify">Verify integrity</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnBriefTamper">Tamper test</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnBookmark"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4V3z"/></svg>Bookmark</button>
+        </div>
+        <div class="brief-meta">
+          <span class="brief-digest" id="briefDigest">sha256 -</span>
+          <span class="brief-verify-out" id="briefVerifyOut" aria-live="polite"></span>
+        </div>
+      </div>
+      <p class="note">Each guardrail is modeled as a deterministic edge-severance set on a fixed dependency graph; verdicts and scores come from the real scanner on the contained plan text, and the SHA-256 digest is an unkeyed tamper-detection checksum, not a signature. The Bookmark button encodes the preset and guardrail into the #brz= URL hash with a digest check.</p>
+    </section>
+
+    <section class="panel panel-wide" id="selfTestPanel" aria-labelledby="hSelfTest">
+      <div class="panel-head">
+        <h2 id="hSelfTest">In-page self-tests</h2>
+        <div class="panel-tools">
+          <span class="selftest-count" id="selfTestCount" aria-live="polite"></span>
+          <button type="button" class="btn btn-primary btn-sm" id="btnSelfTests">Run self-tests</button>
+        </div>
+      </div>
+      <ul class="selftest-list" id="selfTestList"></ul>
+      <p class="note">Runs the same checks the offline suite runs, live in this page: cycle-safe BFS reachability, the minimum-cut non-worsening invariant, fail-closed gate determinism, CSV escaping, brief tamper detection, bookmark round-trip and FIPS 180-4 SHA-256 known-answer vectors.</p>
+    </section>
   </div>
 </main>
 
@@ -300,8 +373,10 @@
 <script src="js/policy-engine.js"></script>
 <script src="js/telemetry.js"></script>
 <script src="js/scenarios.js"></script>
+<script src="js/remediate-lab.js"></script>
 <script src="js/shortcuts.js"></script>
 <script src="js/app.js"></script>
+<script src="js/remediate-ui.js"></script>
 <script src="js/vultr-sandbox.js"></script>
 </body>
 </html>

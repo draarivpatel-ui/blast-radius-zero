@@ -38,11 +38,12 @@ test("UI 03: every aria-controls, aria-labelledby and aria-label target resolves
   for (const ref of controls.concat(labelled)) assert.ok(set.has(ref), `missing #${ref}`);
 });
 
-test("UI 04: all seven shipped scripts load in dependency order", () => {
+test("UI 04: all nine shipped scripts load in dependency order", () => {
   const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
   assert.deepEqual(scripts, [
     "js/manifest-gate.js", "js/policy-engine.js", "js/telemetry.js",
-    "js/scenarios.js", "js/shortcuts.js", "js/app.js", "js/vultr-sandbox.js"
+    "js/scenarios.js", "js/remediate-lab.js", "js/shortcuts.js",
+    "js/app.js", "js/remediate-ui.js", "js/vultr-sandbox.js"
   ]);
   for (const rel of scripts) assert.ok(fs.existsSync(path.join(ROOT, rel)), `${rel} missing`);
 });
@@ -57,7 +58,9 @@ const BUTTONS = ["btnDryRun", "btnExport", "btnComposer", "btnResetProposal",
   "btnCopyProposal", "btnSafeFix", "btnCopyDiff", "btnInjectRm", "btnInjectDrop",
   "btnInjectIam", "btnInjectExfil", "btnReplayDryRun", "btnExportJson",
   "btnExportMd", "btnExportSarif", "btnPreviewAudit", "btnCloseModal",
-  "manifest-check", "btnExportCsv", "btnShortcuts"];
+  "manifest-check", "btnExportCsv", "btnShortcuts",
+  "btnBriefJson", "btnBriefCsv", "btnBriefMd", "btnBriefVerify",
+  "btnBriefTamper", "btnBookmark", "btnSelfTests"];
 
 test("UI 06: every button in the studio is present", () => {
   const set = new Set(ids());
@@ -190,7 +193,11 @@ test("UI 14: telemetry and gate modules are loadable in Node without a DOM", () 
 test("UI 15: no em-dashes or en-dashes in shipped text files", () => {
   for (const rel of ["index.html", "styles.css", "README.md", "js/app.js",
                      "js/policy-engine.js", "js/telemetry.js", "js/manifest-gate.js",
-                     "js/scenarios.js", "tests/telemetry.test.cjs", "tests/ui-contract.test.cjs"]) {
+                     "js/scenarios.js", "js/remediate-lab.js", "js/remediate-ui.js",
+                     "js/shortcuts.js", "js/vultr-sandbox.js",
+                     "tests/telemetry.test.cjs", "tests/ui-contract.test.cjs",
+                     "tests/graph-math.test.cjs", "tests/remediate-lab.test.cjs",
+                     "tests/remediate-ui.test.cjs"]) {
     const txt = fs.readFileSync(path.join(ROOT, rel), "utf8");
     assert.equal(/[\u2013\u2014]/.test(txt), false, `${rel} has a forbidden dash`);
   }
@@ -209,7 +216,8 @@ test("UI 16: no forbidden vendor or disclosure terms in shipped text files", () 
   const names = codes.map(cs => String.fromCharCode.apply(null, cs));
   const banned = new RegExp("\\b(?:" + names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")\\b", "i");
   for (const rel of ["index.html", "README.md", "js/app.js", "js/policy-engine.js",
-                     "js/telemetry.js", "js/scenarios.js"]) {
+                     "js/telemetry.js", "js/scenarios.js", "js/remediate-lab.js",
+                     "js/remediate-ui.js", "styles.css"]) {
     const txt = fs.readFileSync(path.join(ROOT, rel), "utf8");
     for (const [i, line] of txt.split("\n").entries()) {
       assert.equal(banned.test(line), false, `${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
