@@ -62,7 +62,7 @@ test("RU 06: propagation svg is labelled and live regions announce", () => {
 });
 
 test("RU 07: comparator table has the seven promised columns", () => {
-  const head = html.match(/<thead>[\s\S]*?<\/thead>/)[0];
+  const head = html.match(/<table class="lab-table"[\s\S]*?<\/thead>/)[0];
   for (const col of ["Guardrail", "Gate", "Score", "Reached", "Reduced", "Crown", "Escalation"]) {
     assert.ok(head.includes(`<th>${col}</th>`), col);
   }

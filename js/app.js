@@ -722,6 +722,24 @@
     ].join("");
   }
 
+  function renderDryRunTable(sim) {
+    const body = $("#dryRunTableBody");
+    if (!body) return;
+    clear(body);
+    const picks = new Set();
+    for (let i = 0; i < sim.points; i += 5) picks.add(i);
+    picks.add(sim.gateIndex);
+    picks.add(sim.points - 1);
+    for (const i of [...picks].sort((a, b) => a - b)) {
+      const row = el("tr", i === sim.gateIndex ? "is-gate" : "");
+      row.appendChild(el("td", null, i === sim.gateIndex ? i + " (gate)" : String(i)));
+      row.appendChild(el("td", null, Math.round(sim.p95[i]) + " ms"));
+      row.appendChild(el("td", null, sim.errorRate[i].toFixed(2) + "%"));
+      row.appendChild(el("td", null, i >= sim.gateIndex ? Math.round(sim.safePath[i]) + " ms" : "not open"));
+      body.appendChild(row);
+    }
+  }
+
   // ---- Dry-run chart (canvas) --------------------------------------------
   function startDryRunAnimation() {
     const canvas = $("#dryRunCanvas");
@@ -743,6 +761,7 @@
     const errorRate = sim.errorRate;
     const safePath = sim.safePath;
     renderDryRunStats(sim);
+    renderDryRunTable(sim);
 
     const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const duration = reduce ? 1 : 1200;
@@ -758,8 +777,13 @@
       const rect = canvas.getBoundingClientRect();
       const W = Math.max(1, Math.round(rect.width * dpr));
       const H = Math.max(1, Math.round(rect.height * dpr));
-      canvas.width = W;
-      canvas.height = H;
+      // Assigning canvas dimensions resets the bitmap even when the values
+      // are unchanged. Resize only on a real size change so the animation
+      // does not force two extra bitmap allocations on every frame.
+      if (canvas.width !== W || canvas.height !== H) {
+        canvas.width = W;
+        canvas.height = H;
+      }
 
       const padL = 46 * dpr, padR = 10 * dpr, padT = 12 * dpr, padB = 14 * dpr;
       const plotW = W - padL - padR;
@@ -810,7 +834,7 @@
         ctx.stroke();
         ctx.restore();
       }
-      drawLine(errorRate, yError, "#f87171", 1.4, 0);
+      drawLine(errorRate, yError, "#f87171", 1.4, 0, [2, 3]);
       drawLine(p95, yLatency, "#60a5fa", 2, 0);
       if (visible > gateIdx) drawLine(safePath, yLatency, "#4ade80", 2, gateIdx, [5, 4]);
 

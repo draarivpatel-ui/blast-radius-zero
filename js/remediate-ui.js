@@ -161,6 +161,25 @@
     }
     detail.appendChild(dl);
 
+    const marginHead = el("h3", "margin-head", "Cascade isolation margins");
+    detail.appendChild(marginHead);
+    const marginList = el("div", "margin-list");
+    for (const margin of m.cascadeMargins || []) {
+      const row = el("div", "margin-row" + (margin.exposed ? margin.isolationCost === 1 ? " is-fragile" : " is-exposed" : " is-isolated"));
+      const name = el("span", "margin-target", margin.id);
+      const cost = el("span", "margin-cost", margin.exposed
+        ? margin.isolationCost + " edge" + (margin.isolationCost === 1 ? "" : "s") + " to isolate"
+        : "already isolated");
+      const edges = el("code", "margin-edges", margin.exposed
+        ? margin.cutEdges.join(" + ")
+        : "no live path under " + g.short);
+      row.appendChild(name);
+      row.appendChild(cost);
+      row.appendChild(edges);
+      marginList.appendChild(row);
+    }
+    detail.appendChild(marginList);
+
     const cuts = $("#labCuts");
     if (cuts) {
       clear(cuts);

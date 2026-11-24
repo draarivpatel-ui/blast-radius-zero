@@ -3,9 +3,11 @@
 // it in headless Chrome at 1440x900 and 390x844, and verifies: zero console
 // errors, zero uncaught exceptions, zero external network requests, no
 // horizontal overflow, all four incident presets, the five guardrail chips,
-// the six-row containment comparator, the propagation SVG, the self-test
-// runner, checksummed brief exports, integrity verify + tamper replay, and
-// the #brz= URL-hash bookmark round-trip.
+// the six-row containment comparator, the propagation SVG, cascade-isolation
+// margins, the dry-run text alternative, the self-test runner, checksummed
+// brief exports, integrity verify + tamper replay, and the #brz= URL-hash
+// bookmark round-trip. Numeric and text expectations are compared exactly;
+// a truthy wrong value never counts as a pass.
 // Zero dependencies: Node http server + native WebSocket (Node >=22).
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -135,7 +137,10 @@ for (const pid of ['bucket-exposure', 'region-push', 'db-migration', 'iam-wildca
   const applied = await evalJs(`document.querySelector('#labPresets [data-id="${pid}"]').getAttribute('aria-pressed')`);
   check(`desktop: preset ${pid} click lands and applies`, click === true && applied === 'true', `${click} pressed=${applied}`);
 }
-check('comparator reflects iam-wildcard baseline verdict', await evalJs("document.querySelector('#labTableBody tr[data-id=baseline] .lab-verdict').textContent"), 'BLOCKED');
+{
+  const verdictText = await evalJs("document.querySelector('#labTableBody tr[data-id=baseline] .lab-verdict').textContent");
+  check('comparator reflects iam-wildcard baseline verdict', verdictText === 'BLOCKED', verdictText);
+}
 
 // Exercise each guardrail chip via a real click.
 for (const gid of ['canary-5', 'iam-boundary', 'approval-gate', 'slo-rollback', 'zero-blast']) {
@@ -150,6 +155,10 @@ check('svg marks severed edges for the combined guardrail', await evalJs("docume
 check('svg marks protected nodes green for the combined guardrail', await evalJs("document.querySelectorAll('#labSvg .lab-node.is-contained').length >= 1"), await evalJs("document.querySelectorAll('#labSvg .lab-node.is-contained').length + ' protected'"));
 check('lab note narrates severed edges', await evalJs("/severs|baseline/i.test(document.getElementById('labNote').textContent)"), await evalJs("document.getElementById('labNote').textContent.slice(0, 90)"));
 check('min-cut recommendations rendered', await evalJs("document.querySelectorAll('#labCuts .lab-cut').length >= 1"), await evalJs("document.querySelectorAll('#labCuts .lab-cut').length"));
+check('cascade isolation margins render one row per crown jewel', await evalJs("(() => { const rows = document.querySelectorAll('#labDetail .margin-row').length; const crowns = BlastRemediate.compare('iam-wildcard').rows['zero-blast'].crownTotal; return rows === crowns && rows > 0; })()"), await evalJs("document.querySelectorAll('#labDetail .margin-row').length"));
+check('cascade margins name exact isolation costs', await evalJs("/edge|isolated/i.test(document.getElementById('labDetail').textContent)"), await evalJs("document.getElementById('labDetail').textContent.slice(0, 140)"));
+check('dry-run chart has a text table with one gate row', await evalJs("document.querySelectorAll('#dryRunTableBody tr').length >= 10 && document.querySelectorAll('#dryRunTableBody tr.is-gate').length === 1"), await evalJs("document.querySelectorAll('#dryRunTableBody tr').length + ' rows'"));
+check('dry-run canvas exposes an image role and numeric description', await evalJs("document.getElementById('dryRunCanvas').getAttribute('role') === 'img' && document.getElementById('dryRunCanvas').getAttribute('aria-describedby') === 'dryrun-stats'"), await evalJs("document.getElementById('dryRunCanvas').getAttribute('role')"));
 
 // Checksummed exports evaluated live in the page.
 check('JSON brief verifies intact in page', await evalJs("BlastRemediate.verifyBrief(BlastRemediate.briefPayload('iam-wildcard','zero-blast','t')).intact"), '');
@@ -172,7 +181,10 @@ check('desktop: bookmark click lands', bk === true, bk);
 const hashNow = await evalJs('location.hash');
 check('bookmark writes a #brz= hash', typeof hashNow === 'string' && /^#brz=[A-Za-z0-9\-_=]+\.[0-9a-f]{10}$/.test(hashNow), hashNow.slice(0, 40));
 await nav(`${ORIGIN}/${hashNow}`);
-check('bookmark reload decodes the same guardrail', await evalJs("document.querySelector('#labGuards [data-id=zero-blast]').getAttribute('aria-pressed')"), 'true');
+{
+  const pressed = await evalJs("document.querySelector('#labGuards [data-id=zero-blast]').getAttribute('aria-pressed')");
+  check('bookmark reload decodes the same guardrail', pressed === 'true', pressed);
+}
 
 // A tampered bookmark is rejected and the app still boots.
 await nav(`${ORIGIN}/#brz=AAAA.0000000000`);
@@ -183,25 +195,33 @@ await nav(`${ORIGIN}/`);
 const st = await realClick('#btnSelfTests');
 check('desktop: Run Self-Tests click lands', st === true, st);
 await sleep(500);
-check('self-tests report 20/20 in page', await evalJs("document.getElementById('selfTestCount').textContent"), '20/20 checks pass');
-check('self-test list renders 20 pass marks', await evalJs("document.querySelectorAll('#selfTestList .selftest-mark.pass').length"), 20);
+const selfState = JSON.parse(await evalJs("(() => { const text = document.getElementById('selfTestCount').textContent; const m = text.match(/^(\d+)\/(\d+) checks pass$/) || [null,'0','0']; return JSON.stringify({ text, pass: Number(m[1]), total: Number(m[2]), marks: document.querySelectorAll('#selfTestList .selftest-mark.pass').length }); })()") || '{}');
+check('self-tests report every check passing', selfState.total >= 20 && selfState.pass === selfState.total, selfState.text);
+check('self-test list renders one pass mark per check', selfState.marks === selfState.total && selfState.total >= 20, selfState.marks);
 
 // ---------- Mobile 390x844 ----------
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
 await nav(`${ORIGIN}/`);
 const mMet = JSON.parse(await evalJs('JSON.stringify({sw:document.documentElement.scrollWidth,iw:window.innerWidth})') || '{}');
 check('mobile: no horizontal overflow', mMet.sw <= mMet.iw, `${mMet.sw} vs ${mMet.iw}`);
-check('mobile: comparator table present with 6 rows', await evalJs("document.querySelectorAll('#labTableBody tr').length"), 6);
+{
+  const rowCount = await evalJs("document.querySelectorAll('#labTableBody tr').length");
+  check('mobile: comparator table present with 6 rows', rowCount === 6, rowCount);
+}
 check('mobile: svg graph present', await evalJs("document.querySelectorAll('#labSvg .lab-node').length >= 11"), '');
 const mPreset = await realClick('#labPresets [data-id="region-push"]');
 check('mobile: preset click lands', mPreset === true, mPreset);
-check('mobile: preset applies', await evalJs("document.querySelector('#labPresets [data-id=region-push]').getAttribute('aria-pressed')"), 'true');
+{
+  const pressed = await evalJs("document.querySelector('#labPresets [data-id=region-push]').getAttribute('aria-pressed')");
+  check('mobile: preset applies', pressed === 'true', pressed);
+}
 const mGuard = await realClick('#labGuards [data-id="iam-boundary"]');
 check('mobile: guardrail click lands and applies', mGuard === true && await evalJs("document.querySelector('#labGuards [data-id=iam-boundary]').getAttribute('aria-pressed')") === 'true', mGuard);
 const mSt = await realClick('#btnSelfTests');
 check('mobile: Run Self-Tests click lands', mSt === true, mSt);
 await sleep(500);
-check('mobile: self-tests report 20/20', await evalJs("document.getElementById('selfTestCount').textContent"), '20/20 checks pass');
+const mobileSelf = JSON.parse(await evalJs("(() => { const text = document.getElementById('selfTestCount').textContent; const m = text.match(/^(\d+)\/(\d+) checks pass$/) || [null,'0','0']; return JSON.stringify({ text, pass: Number(m[1]), total: Number(m[2]) }); })()") || '{}');
+check('mobile: self-tests report every check passing', mobileSelf.total >= 20 && mobileSelf.pass === mobileSelf.total, mobileSelf.text);
 const mVb = await realClick('#btnBriefVerify');
 check('mobile: verify click lands and reports intact', mVb === true && /Verified intact/i.test(await evalJs("document.getElementById('briefVerifyOut').textContent")), mVb);
 

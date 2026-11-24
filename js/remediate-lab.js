@@ -339,11 +339,21 @@ terraform plan -target=module.region_canary`
 
   // Valid, deduplicated directed edges; malformed entries are skipped the
   // same way impactPaths skips them.
+  function nodesOf(p) {
+    return p && Array.isArray(p.nodes) ? p.nodes : [];
+  }
+  function edgeListOf(p) {
+    return p && Array.isArray(p.edges) ? p.edges : [];
+  }
+  function nodeIdSet(p) {
+    return new Set(nodesOf(p).map(n => n && n.id).filter(id => typeof id === "string"));
+  }
+
   function edgesOf(p) {
-    const ids = new Set(p.nodes.map(n => n.id));
+    const ids = nodeIdSet(p);
     const seen = new Set();
     const out = [];
-    for (const e of p.edges) {
+    for (const e of edgeListOf(p)) {
       if (!e || typeof e.a !== "string" || typeof e.b !== "string" || e.a === e.b) continue;
       if (!ids.has(e.a) || !ids.has(e.b)) continue;
       const k = edgeKey(e.a, e.b);
@@ -383,9 +393,11 @@ terraform plan -target=module.region_canary`
     const sev = severed instanceof Set ? severed : new Set(severed || []);
     const edges = edgesOf(p);
     const adj = new Map();
-    for (const n of p.nodes) adj.set(n.id, []);
+    const ids = nodeIdSet(p);
+    for (const id of ids) adj.set(id, []);
     for (const e of edges) if (!sev.has(e.key)) adj.get(e.a).push(e.b);
-    const origin = p.origin;
+    const origin = p && typeof p.origin === "string" ? p.origin : "";
+    if (!ids.has(origin)) return { reached: new Set(), dist: new Map() };
     const dist = new Map([[origin, 0]]);
     const queue = [origin];
     for (let qi = 0; qi < queue.length; qi++) {
@@ -403,7 +415,7 @@ terraform plan -target=module.region_canary`
   }
 
   function crownIds(p) {
-    return p.nodes.filter(n => n.crown).map(n => n.id);
+    return nodesOf(p).filter(n => n && n.crown && typeof n.id === "string").map(n => n.id);
   }
 
   function shortestEscalation(p, severed) {
@@ -426,6 +438,13 @@ terraform plan -target=module.region_canary`
    */
   function minCut(p, source, sink, severed) {
     const sev = severed instanceof Set ? severed : new Set(severed || []);
+    const ids = nodeIdSet(p);
+    // Degenerate endpoints are already isolated. In particular source ===
+    // sink must return before the augmenting-path loop, where the trivial
+    // zero-length path would otherwise be rediscovered forever.
+    if (source === sink || !ids.has(source) || !ids.has(sink)) {
+      return { edges: [], value: 0 };
+    }
     const edges = edgesOf(p).filter(e => !sev.has(e.key));
     const cap = new Map();
     const adj = new Map();
@@ -522,6 +541,29 @@ terraform plan -target=module.region_canary`
     return scored.slice(0, limit == null ? 3 : limit);
   }
 
+  /*
+   * Exact per-crown cascade margins. For each crown jewel this is the
+   * minimum number of additional dependency edges that must be severed to
+   * isolate that jewel under the selected guardrail. A cost of 1 means one
+   * missed edge still cascades straight into the jewel; a higher number is
+   * real path redundancy, not a probability estimate.
+   */
+  function cascadeMargins(p, guardId) {
+    const base = severedSet(p, guardId);
+    const { reached, dist } = reachFrom(p, base);
+    return crownIds(p).map(id => {
+      const mc = minCut(p, p && p.origin, id, base);
+      return {
+        id,
+        exposed: reached.has(id),
+        distance: dist.has(id) ? dist.get(id) : null,
+        isolationCost: mc.value,
+        cutEdges: mc.edges.slice(),
+        redundancy: mc.value === 0 ? "isolated" : mc.value === 1 ? "single-edge" : mc.value + "-edge"
+      };
+    });
+  }
+
   // Exact percent, one decimal. The base is the baseline reachable count;
   // a plan with zero baseline reach reports 0 rather than dividing by 0.
   function reductionPct(baseCount, count) {
@@ -564,7 +606,8 @@ terraform plan -target=module.region_canary`
       verdictLabel: v.label,
       score: analysis.score,
       findingCount: analysis.findings.length,
-      recommendations: cutRecommendations(p, guardId, 3)
+      recommendations: cutRecommendations(p, guardId, 3),
+      cascadeMargins: cascadeMargins(p, guardId)
     };
   }
 
@@ -644,7 +687,15 @@ terraform plan -target=module.region_canary`
       crownExposed: m.crownExposedIds.slice(),
       shortestEscalation: m.shortestEscalation,
       severedEdges: m.severedEdgeIds.slice(),
-      topCuts: m.recommendations.map(r => r.edges.join(" + "))
+      topCuts: m.recommendations.map(r => r.edges.join(" + ")),
+      minCrownIsolationCost: (() => {
+        const costs = m.cascadeMargins.filter(x => x.exposed).map(x => x.isolationCost);
+        return costs.length ? Math.min(...costs) : null;
+      })(),
+      singleEdgeCrowns: m.cascadeMargins.filter(x => x.exposed && x.isolationCost === 1).map(x => x.id),
+      cascadeMargins: m.cascadeMargins.map(x => ({
+        id: x.id, exposed: x.exposed, isolationCost: x.isolationCost, cutEdges: x.cutEdges.slice()
+      }))
     });
     const payload = {
       brief: "BlastRadius Zero - Change-Safety Comparison Brief",
@@ -687,7 +738,7 @@ terraform plan -target=module.region_canary`
       "# preset " + payload.preset.id + "; selected " + payload.selected +
         "; digest " + payload.integrity.digest.slice(0, 16)
     ];
-    const head = "guardrail,name,verdict,score,assets_reached,reduction_pct,crown_exposed,shortest_path,severed_edges";
+    const head = "guardrail,name,verdict,score,assets_reached,reduction_pct,crown_exposed,shortest_path,min_isolation_cost,single_edge_crowns,severed_edges";
     const lines = [head];
     const all = [payload.baseline].concat(payload.guardrails);
     for (const r of all) {
@@ -695,6 +746,8 @@ terraform plan -target=module.region_canary`
         r.guardrail, r.name, r.verdict, r.score, r.reachableCount,
         r.blastReductionPct, r.crownExposed.join("|"),
         r.shortestEscalation === null ? "isolated" : r.shortestEscalation,
+        r.minCrownIsolationCost === null ? "isolated" : r.minCrownIsolationCost,
+        r.singleEdgeCrowns.join("|"),
         r.severedEdges.join("|")
       ].map(csv).join(","));
     }
@@ -708,7 +761,7 @@ terraform plan -target=module.region_canary`
     const payload = briefPayload(presetId, selectedId, now);
     const cell = s => String(s).replace(/\|/g, "\\|").replace(/\n/g, " ");
     const rows = [payload.baseline].concat(payload.guardrails).map(r =>
-      `| ${cell(r.name)} | ${r.verdict} | ${r.score} | ${r.reachableCount} | ${r.blastReductionPct}% | ${r.crownExposed.length ? cell(r.crownExposed.join(", ")) : "none"} | ${r.shortestEscalation === null ? "isolated" : r.shortestEscalation + " hops"} |`
+      `| ${cell(r.name)} | ${r.verdict} | ${r.score} | ${r.reachableCount} | ${r.blastReductionPct}% | ${r.crownExposed.length ? cell(r.crownExposed.join(", ")) : "none"} | ${r.shortestEscalation === null ? "isolated" : r.shortestEscalation + " hops"} | ${r.minCrownIsolationCost === null ? "isolated" : r.minCrownIsolationCost + " edge" + (r.minCrownIsolationCost === 1 ? "" : "s")} |`
     ).join("\n");
     return `# BlastRadius Zero - Change-Safety Brief
 
@@ -716,8 +769,8 @@ terraform plan -target=module.region_canary`
 **Selected guardrail:** ${guardrail(payload.selected).name}
 **Generated:** ${payload.generatedAt || "deterministic replay"}
 
-| Guardrail | Gate | Score | Assets reached | Blast-radius reduction | Crown jewels exposed | Shortest escalation |
-|---|---|---|---|---|---|---|
+| Guardrail | Gate | Score | Assets reached | Blast-radius reduction | Crown jewels exposed | Shortest escalation | Minimum crown isolation |
+|---|---|---|---|---|---|---|---|
 ${rows}
 
 ## Integrity
@@ -863,6 +916,21 @@ ${rows}
       const mc = minCut(p, p.origin, "pdata", severedSet(p, "baseline"));
       return eq(mc.edges.length, mc.value, "cut size vs flow");
     });
+    run("Degenerate min-cut endpoints terminate as isolated", () => {
+      const p = preset("iam-wildcard");
+      const same = minCut(p, p.origin, p.origin, severedSet(p, "baseline"));
+      const missing = minCut(p, p.origin, "not-a-node", severedSet(p, "baseline"));
+      return eq(same.value, 0) && eq(same.edges.length, 0) && eq(missing.value, 0) && eq(missing.edges.length, 0);
+    });
+    run("Cascade margins reproduce independent crown min-cuts", () => {
+      const p = preset("iam-wildcard");
+      const margins = cascadeMargins(p, "baseline");
+      for (const margin of margins) {
+        const mc = minCut(p, p.origin, margin.id, severedSet(p, "baseline"));
+        if (!eq(margin.isolationCost, mc.value) || !eq(margin.cutEdges.join("+"), mc.edges.join("+"))) return false;
+      }
+      return margins.length + " crown margins exact";
+    });
     run("Guardrails never widen the blast radius", () => {
       for (const pr of PRESETS) {
         const base = reachFrom(pr, severedSet(pr, "baseline")).reached;
@@ -953,7 +1021,7 @@ ${rows}
     GUARDRAILS, GUARD_IDS, PRESETS,
     preset, guardrail, edgeKey, edgesOf,
     severedSet, reachFrom, crownIds, shortestEscalation,
-    minCut, cutRecommendations, reductionPct, metricsFor, compare,
+    minCut, cutRecommendations, cascadeMargins, reductionPct, metricsFor, compare,
     layoutGraph,
     briefPayload, briefCsv, briefMarkdown, verifyBrief,
     encodeBookmark, decodeBookmark, b64urlEncode, b64urlDecode,

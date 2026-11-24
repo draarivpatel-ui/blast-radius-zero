@@ -202,15 +202,25 @@
           </button>
         </div>
         <div class="chart-wrap">
-          <canvas id="dryRunCanvas" width="600" height="150" aria-label="Modeled p95 latency and error rate, with the safe path after the gate"></canvas>
+          <canvas id="dryRunCanvas" width="600" height="150" role="img" aria-describedby="dryrun-stats" aria-label="Modeled p95 latency and error rate, with the safe path after the gate">Modeled dry-run chart. The numeric summary and curve table below carry the same values in text form.</canvas>
         </div>
         <div class="chart-legend">
           <span><i class="swatch" style="background:#60a5fa"></i>p95 latency</span>
-          <span><i class="swatch" style="background:#f87171"></i>Error rate</span>
+          <span><i class="swatch swatch-error-dash"></i>Error rate</span>
           <span><i class="swatch swatch-dash" style="background:#4ade80"></i>Safe path</span>
           <span><i class="swatch" style="background:#fbbf24"></i>Gate</span>
         </div>
         <div class="dryrun-stats" id="dryrun-stats" aria-live="polite"></div>
+        <details class="dryrun-data" id="dryRunData">
+          <summary>Modeled curve data</summary>
+          <div class="dryrun-table-wrap">
+            <table class="dryrun-table">
+              <caption>Sampled modeled curve values. The gate row marks where the safe path begins.</caption>
+              <thead><tr><th>Step</th><th>p95 latency</th><th>Error rate</th><th>Safe path</th></tr></thead>
+              <tbody id="dryRunTableBody"></tbody>
+            </table>
+          </div>
+        </details>
       </section>
     </div>
 

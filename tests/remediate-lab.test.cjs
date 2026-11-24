@@ -310,7 +310,7 @@ test("RL 23: CSV brief has meta lines, header and six metric rows in CRLF", () =
   const table = lines.filter(l => !l.startsWith("#"));
   assert.ok(meta.length >= 3, "meta header lines");
   assert.equal(table.length, 7, "header + 6 rows");
-  assert.equal(table[0].split(",").length, 9);
+  assert.equal(table[0].split(",").length, 11);
   assert.deepEqual(table.slice(1).map(l => l.split(",")[0]),
     ["baseline", "canary-5", "iam-boundary", "approval-gate", "slo-rollback", "zero-blast"]);
 });
@@ -319,10 +319,10 @@ test("RL 24: multi-edge severed and crown cells stay inside one CSV field", () =
   const csv = R.briefCsv("iam-wildcard", "approval-gate", "t");
   const lines = csv.trimEnd().split(/\r?\n/).filter(l => !l.startsWith("#"));
   for (const row of lines.slice(1)) {
-    // Every data row must split into exactly 9 fields, so list cells use a
+    // Every data row must split into exactly 11 fields, so list cells use a
     // non-comma separator and stay inside their column.
     const fields = row.split(",");
-    assert.equal(fields.length, 9, row);
+    assert.equal(fields.length, 11, row);
   }
   const gate = lines.find(l => l.startsWith("approval-gate,"));
   assert.ok(gate.includes("|"), "severed list joins with | not commas");
