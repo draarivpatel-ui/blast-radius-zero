@@ -60,7 +60,7 @@ ws.onmessage = e => {
 const send = (method, params = {}) => new Promise(r => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
 const evalJs = async (expr) => {
   const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true });
-  if (res.result?.exceptionDetails) return `__EVAL_ERR__ ${JSON.stringify(res.result.exceptionDetails).slice(0, 300)}`;
+  if (res.result?.exceptionDetails) return null;
   return res.result?.result?.value;
 };
 
@@ -125,9 +125,9 @@ check('lab module loaded with 4 presets and 5 guardrails',
   await evalJs('window.BlastRemediate && BlastRemediate.PRESETS.length === 4 && BlastRemediate.GUARD_IDS.length === 5'),
   await evalJs('window.BlastRemediate ? BlastRemediate.PRESETS.length + "/" + BlastRemediate.GUARD_IDS.length : "missing"'));
 
-check('preset chips render 4 buttons', await evalJs("document.querySelectorAll('#labPresets .lab-chip').length"), 4);
-check('guardrail chips render 5 buttons', await evalJs("document.querySelectorAll('#labGuards .lab-chip').length"), 5);
-check('comparator renders 6 rows (baseline + 5)', await evalJs("document.querySelectorAll('#labTableBody tr').length"), 6);
+check('preset chips render 4 buttons', await evalJs("document.querySelectorAll('#labPresets .lab-chip').length") === 4, 4);
+check('guardrail chips render 5 buttons', await evalJs("document.querySelectorAll('#labGuards .lab-chip').length") === 5, 5);
+check('comparator renders 6 rows (baseline + 5)', await evalJs("document.querySelectorAll('#labTableBody tr').length") === 6, 6);
 check('svg graph is populated with nodes and edges', await evalJs("document.querySelectorAll('#labSvg .lab-node').length >= 11 && document.querySelectorAll('#labSvg .lab-edge').length >= 10"), await evalJs("document.querySelectorAll('#labSvg .lab-node').length + 'n/' + document.querySelectorAll('#labSvg .lab-edge').length + 'e'"));
 check('brief digest renders a sha256 fingerprint', await evalJs("/^sha256 [0-9a-f]{64}$/.test(document.getElementById('briefDigest').textContent)"), await evalJs("document.getElementById('briefDigest').textContent.slice(0, 80)"));
 
@@ -156,7 +156,7 @@ check('svg marks protected nodes green for the combined guardrail', await evalJs
 check('lab note narrates severed edges', await evalJs("/severs|baseline/i.test(document.getElementById('labNote').textContent)"), await evalJs("document.getElementById('labNote').textContent.slice(0, 90)"));
 check('min-cut recommendations rendered', await evalJs("document.querySelectorAll('#labCuts .lab-cut').length >= 1"), await evalJs("document.querySelectorAll('#labCuts .lab-cut').length"));
 check('cascade isolation margins render one row per crown jewel', await evalJs("(() => { const rows = document.querySelectorAll('#labDetail .margin-row').length; const crowns = BlastRemediate.compare('iam-wildcard').rows['zero-blast'].crownTotal; return rows === crowns && rows > 0; })()"), await evalJs("document.querySelectorAll('#labDetail .margin-row').length"));
-check('cascade margins name exact isolation costs', await evalJs("/edge|isolated/i.test(document.getElementById('labDetail').textContent)"), await evalJs("document.getElementById('labDetail').textContent.slice(0, 140)"));
+check('cascade margins name exact isolation costs', await evalJs("(() => { const ms = BlastRemediate.compare('iam-wildcard').rows['zero-blast'].cascadeMargins; const rows = [...document.querySelectorAll('#labDetail .margin-row')]; return rows.length === ms.length && rows.every((row, i) => !ms[i].exposed ? row.textContent.includes('already isolated') : ms[i].isolationCost === null ? row.textContent.includes('no severable cut') : row.textContent.includes(ms[i].isolationCost + ' edge')); })()"), await evalJs("document.getElementById('labDetail').textContent.slice(0, 140)"));
 check('dry-run chart has a text table with one gate row', await evalJs("document.querySelectorAll('#dryRunTableBody tr').length >= 10 && document.querySelectorAll('#dryRunTableBody tr.is-gate').length === 1"), await evalJs("document.querySelectorAll('#dryRunTableBody tr').length + ' rows'"));
 check('dry-run canvas exposes an image role and numeric description', await evalJs("document.getElementById('dryRunCanvas').getAttribute('role') === 'img' && document.getElementById('dryRunCanvas').getAttribute('aria-describedby') === 'dryrun-stats'"), await evalJs("document.getElementById('dryRunCanvas').getAttribute('role')"));
 

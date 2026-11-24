@@ -168,7 +168,7 @@
       const row = el("div", "margin-row" + (margin.exposed ? margin.isolationCost === 1 ? " is-fragile" : " is-exposed" : " is-isolated"));
       const name = el("span", "margin-target", margin.id);
       const cost = el("span", "margin-cost", margin.exposed
-        ? margin.isolationCost + " edge" + (margin.isolationCost === 1 ? "" : "s") + " to isolate"
+        ? margin.isolationCost === null ? "no severable cut" : margin.isolationCost + " edge" + (margin.isolationCost === 1 ? "" : "s") + " to isolate"
         : "already isolated");
       const edges = el("code", "margin-edges", margin.exposed
         ? margin.cutEdges.join(" + ")

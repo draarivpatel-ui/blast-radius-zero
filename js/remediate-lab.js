@@ -436,7 +436,7 @@ terraform plan -target=module.region_canary`
    * the returned edge list is sorted. A sink already unreachable yields an
    * empty cut of value 0.
    */
-  function minCut(p, source, sink, severed) {
+  function minCut(p, source, sink, severed, eligible = null) {
     const sev = severed instanceof Set ? severed : new Set(severed || []);
     const ids = nodeIdSet(p);
     // Degenerate endpoints are already isolated. In particular source ===
@@ -446,12 +446,14 @@ terraform plan -target=module.region_canary`
       return { edges: [], value: 0 };
     }
     const edges = edgesOf(p).filter(e => !sev.has(e.key));
+    const inf = edges.length + 1;
+    const cuttable = e => !eligible || eligible.has(e.key);
     const cap = new Map();
     const adj = new Map();
     for (const e of edges) {
       cap.get(e.a) === undefined && cap.set(e.a, new Map());
       cap.get(e.b) === undefined && cap.set(e.b, new Map());
-      cap.get(e.a).set(e.b, (cap.get(e.a).get(e.b) || 0) + 1);
+      cap.get(e.a).set(e.b, (cap.get(e.a).get(e.b) || 0) + (cuttable(e) ? 1 : inf));
       if (!cap.get(e.b).has(e.a)) cap.get(e.b).set(e.a, 0);
       if (!adj.has(e.a)) adj.set(e.a, []);
       if (!adj.has(e.b)) adj.set(e.b, []);
@@ -495,10 +497,10 @@ terraform plan -target=module.region_canary`
       }
     }
     const cut = edges
-      .filter(e => side.has(e.a) && !side.has(e.b) && !sev.has(e.key))
+      .filter(e => side.has(e.a) && !side.has(e.b) && !sev.has(e.key) && cuttable(e))
       .map(e => e.key)
       .sort();
-    return { edges: cut, value: flow };
+    return { edges: cut, value: flow >= inf ? null : flow, uncuttable: flow >= inf };
   }
 
   /*
@@ -508,14 +510,21 @@ terraform plan -target=module.region_canary`
    * every surviving single edge; every candidate's effect is verified by
    * re-running BFS. Ranking is fully deterministic.
    */
+  function severableEdgeKeys(p) {
+    const edges = edgesOf(p);
+    const marked = edges.filter(e => e.cuts.length).map(e => e.key);
+    return new Set(marked.length ? marked : edges.map(e => e.key));
+  }
+
   function cutRecommendations(p, guardId, limit) {
     const base = severedSet(p, guardId);
+    const eligible = severableEdgeKeys(p);
     const { reached } = reachFrom(p, base);
     const crowns = crownIds(p);
     const crown0 = crowns.filter(c => reached.has(c));
     const candidates = new Map();
     for (const c of crown0) {
-      const mc = minCut(p, p.origin, c, base);
+      const mc = minCut(p, p.origin, c, base, eligible);
       if (!mc.edges.length) continue;
       candidates.set(mc.edges.slice().sort().join("+"), mc.edges.slice().sort());
     }
@@ -552,14 +561,14 @@ terraform plan -target=module.region_canary`
     const base = severedSet(p, guardId);
     const { reached, dist } = reachFrom(p, base);
     return crownIds(p).map(id => {
-      const mc = minCut(p, p && p.origin, id, base);
+      const mc = minCut(p, p && p.origin, id, base, severableEdgeKeys(p));
       return {
         id,
         exposed: reached.has(id),
         distance: dist.has(id) ? dist.get(id) : null,
         isolationCost: mc.value,
         cutEdges: mc.edges.slice(),
-        redundancy: mc.value === 0 ? "isolated" : mc.value === 1 ? "single-edge" : mc.value + "-edge"
+        redundancy: mc.value === null ? "uncuttable" : mc.value === 0 ? "isolated" : mc.value === 1 ? "single-edge" : mc.value + "-edge"
       };
     });
   }
@@ -926,7 +935,7 @@ ${rows}
       const p = preset("iam-wildcard");
       const margins = cascadeMargins(p, "baseline");
       for (const margin of margins) {
-        const mc = minCut(p, p.origin, margin.id, severedSet(p, "baseline"));
+        const mc = minCut(p, p.origin, margin.id, severedSet(p, "baseline"), severableEdgeKeys(p));
         if (!eq(margin.isolationCost, mc.value) || !eq(margin.cutEdges.join("+"), mc.edges.join("+"))) return false;
       }
       return margins.length + " crown margins exact";

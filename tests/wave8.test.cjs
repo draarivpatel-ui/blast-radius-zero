@@ -72,7 +72,7 @@ test("W8 02: cascadeMargins respects pre-severed guardrail edges", () => {
     { id: "x", crown: true }, { id: "y", crown: true }
   ], [
     { a: "o", b: "a", cuts: ["canary-5"] }, { a: "a", b: "x", cuts: [] },
-    { a: "o", b: "y", cuts: [] }
+    { a: "o", b: "y", cuts: ["iam-boundary"] }
   ]);
   const margins = R.cascadeMargins(g, "canary-5");
   assert.equal(margins.find(m => m.id === "x").exposed, false);
