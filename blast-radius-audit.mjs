@@ -60,7 +60,11 @@ ws.onmessage = e => {
 const send = (method, params = {}) => new Promise(r => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
 const evalJs = async (expr) => {
   const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true });
-  if (res.result?.exceptionDetails) return null;
+  if (res.result?.exceptionDetails) {
+    const ex = res.result.exceptionDetails;
+    errors.push('eval: ' + (ex.exception?.description || ex.text || 'unknown evaluation failure'));
+    return null;
+  }
   return res.result?.result?.value;
 };
 
@@ -125,9 +129,12 @@ check('lab module loaded with 4 presets and 5 guardrails',
   await evalJs('window.BlastRemediate && BlastRemediate.PRESETS.length === 4 && BlastRemediate.GUARD_IDS.length === 5'),
   await evalJs('window.BlastRemediate ? BlastRemediate.PRESETS.length + "/" + BlastRemediate.GUARD_IDS.length : "missing"'));
 
-check('preset chips render 4 buttons', await evalJs("document.querySelectorAll('#labPresets .lab-chip').length") === 4, 4);
-check('guardrail chips render 5 buttons', await evalJs("document.querySelectorAll('#labGuards .lab-chip').length") === 5, 5);
-check('comparator renders 6 rows (baseline + 5)', await evalJs("document.querySelectorAll('#labTableBody tr').length") === 6, 6);
+const presetChipCount = await evalJs("document.querySelectorAll('#labPresets .lab-chip').length");
+check('preset chips render 4 buttons', presetChipCount === 4, presetChipCount);
+const guardChipCount = await evalJs("document.querySelectorAll('#labGuards .lab-chip').length");
+check('guardrail chips render 5 buttons', guardChipCount === 5, guardChipCount);
+const comparatorRowCount = await evalJs("document.querySelectorAll('#labTableBody tr').length");
+check('comparator renders 6 rows (baseline + 5)', comparatorRowCount === 6, comparatorRowCount);
 check('svg graph is populated with nodes and edges', await evalJs("document.querySelectorAll('#labSvg .lab-node').length >= 11 && document.querySelectorAll('#labSvg .lab-edge').length >= 10"), await evalJs("document.querySelectorAll('#labSvg .lab-node').length + 'n/' + document.querySelectorAll('#labSvg .lab-edge').length + 'e'"));
 check('brief digest renders a sha256 fingerprint', await evalJs("/^sha256 [0-9a-f]{64}$/.test(document.getElementById('briefDigest').textContent)"), await evalJs("document.getElementById('briefDigest').textContent.slice(0, 80)"));
 
@@ -156,7 +163,12 @@ check('svg marks protected nodes green for the combined guardrail', await evalJs
 check('lab note narrates severed edges', await evalJs("/severs|baseline/i.test(document.getElementById('labNote').textContent)"), await evalJs("document.getElementById('labNote').textContent.slice(0, 90)"));
 check('min-cut recommendations rendered', await evalJs("document.querySelectorAll('#labCuts .lab-cut').length >= 1"), await evalJs("document.querySelectorAll('#labCuts .lab-cut').length"));
 check('cascade isolation margins render one row per crown jewel', await evalJs("(() => { const rows = document.querySelectorAll('#labDetail .margin-row').length; const crowns = BlastRemediate.compare('iam-wildcard').rows['zero-blast'].crownTotal; return rows === crowns && rows > 0; })()"), await evalJs("document.querySelectorAll('#labDetail .margin-row').length"));
-check('cascade margins name exact isolation costs', await evalJs("(() => { const ms = BlastRemediate.compare('iam-wildcard').rows['zero-blast'].cascadeMargins; const rows = [...document.querySelectorAll('#labDetail .margin-row')]; return rows.length === ms.length && rows.every((row, i) => !ms[i].exposed ? row.textContent.includes('already isolated') : ms[i].isolationCost === null ? row.textContent.includes('no severable cut') : row.textContent.includes(ms[i].isolationCost + ' edge')); })()"), await evalJs("document.getElementById('labDetail').textContent.slice(0, 140)"));
+const marginPresetClick = await realClick('#labPresets [data-id="db-migration"]');
+const marginGuardClick = await realClick('#labGuards [data-id="slo-rollback"]');
+const marginExact = await evalJs("(() => { const expected = { secrets: '1 edge to isolate (guardrail-severable only)', pdata: '3 edges to isolate (guardrail-severable only)', storage: '3 edges to isolate (guardrail-severable only)' }; const rows = [...document.querySelectorAll('#labDetail .margin-row')].map(row => ({ target: row.querySelector('.margin-target')?.textContent, cost: row.querySelector('.margin-cost')?.textContent })); return { pass: rows.length === 3 && rows.every(row => row.cost === expected[row.target]), detail: rows.map(row => row.target + ':' + row.cost).join(' | ') }; })()");
+check('cascade margins name exact isolation costs', marginPresetClick === true && marginGuardClick === true && marginExact?.pass === true, marginExact?.detail);
+await realClick('#labPresets [data-id="iam-wildcard"]');
+await realClick('#labGuards [data-id="zero-blast"]');
 check('dry-run chart has a text table with one gate row', await evalJs("document.querySelectorAll('#dryRunTableBody tr').length >= 10 && document.querySelectorAll('#dryRunTableBody tr.is-gate').length === 1"), await evalJs("document.querySelectorAll('#dryRunTableBody tr').length + ' rows'"));
 check('dry-run canvas exposes an image role and numeric description', await evalJs("document.getElementById('dryRunCanvas').getAttribute('role') === 'img' && document.getElementById('dryRunCanvas').getAttribute('aria-describedby') === 'dryrun-stats'"), await evalJs("document.getElementById('dryRunCanvas').getAttribute('role')"));
 
@@ -164,8 +176,9 @@ check('dry-run canvas exposes an image role and numeric description', await eval
 check('JSON brief verifies intact in page', await evalJs("BlastRemediate.verifyBrief(BlastRemediate.briefPayload('iam-wildcard','zero-blast','t')).intact"), '');
 check('CSV brief carries integrity meta and 6 rows', await evalJs("(() => { const c = BlastRemediate.briefCsv('iam-wildcard','zero-blast','t'); return /^# integrity sha256 [0-9a-f]{64}/m.test(c) && c.trim().split(/\\r?\\n/).filter(l=>!l.startsWith('#')).length === 7; })()"), '');
 check('Markdown brief declares the digest is not a signature', await evalJs("/not a signature/i.test(BlastRemediate.briefMarkdown('iam-wildcard','zero-blast','t'))"), '');
-const dlOk = await evalJs("(() => { let fired = false; const orig = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function(){ fired = this.download || true; }; document.getElementById('btnBriefJson').click(); document.getElementById('btnBriefCsv').click(); document.getElementById('btnBriefMd').click(); HTMLAnchorElement.prototype.click = orig; return fired; })()");
-check('JSON/CSV/MD brief buttons all trigger downloads', !!dlOk, dlOk);
+const dlOk = await evalJs("(() => { const fired = []; const orig = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function(){ fired.push(this.download || ''); }; try { document.getElementById('btnBriefJson').click(); document.getElementById('btnBriefCsv').click(); document.getElementById('btnBriefMd').click(); } finally { HTMLAnchorElement.prototype.click = orig; } return fired; })()");
+const dlPass = Array.isArray(dlOk) && dlOk.length === 3 && ['json', 'csv', 'md'].every(ext => dlOk.some(name => String(name).endsWith('.' + ext)));
+check('JSON/CSV/MD brief buttons all trigger downloads', dlPass, Array.isArray(dlOk) ? dlOk.join(' | ') : dlOk);
 
 // In-page verify + tamper replay via real clicks.
 const vb = await realClick('#btnBriefVerify');

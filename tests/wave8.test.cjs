@@ -96,8 +96,8 @@ test("W8 03: metrics and briefs carry cascade margins without breaking integrity
 test("W8 04: CSV and Markdown briefs expose isolation margins in every row", () => {
   const csv = R.briefCsv("db-migration", "iam-boundary", "t");
   const rows = csv.trimEnd().split(/\r?\n/).filter(l => !l.startsWith("#"));
-  assert.match(rows[0], /min_isolation_cost/);
-  assert.match(rows[0], /single_edge_crowns/);
+  assert.match(rows[0], /severed_edges,min_isolation_cost,single_edge_crowns$/);
+  assert.equal(R.briefPayload("db-migration", "iam-boundary", "t").version, "2.1.0");
   for (const row of rows.slice(1)) assert.equal(row.split(",").length, 11, row);
   const md = R.briefMarkdown("db-migration", "iam-boundary", "t");
   assert.match(md, /Minimum crown isolation/);
@@ -154,6 +154,17 @@ function bruteMinCut(nodes, edgeKeys, source, sink) {
   }
   return edgeKeys.length;
 }
+
+test("W8 06b: uncuttable min-cuts return no partial edge list", () => {
+  const g = graph(["o", "a", "b", "x"], [
+    { a: "o", b: "a", cuts: [] }, { a: "a", b: "x", cuts: [] },
+    { a: "o", b: "b", cuts: ["g"] }, { a: "b", b: "x", cuts: ["g"] }
+  ]);
+  const mc = R.minCut(g, "o", "x", new Set(), new Set(["o->b"]));
+  assert.equal(mc.value, null);
+  assert.equal(mc.uncuttable, true);
+  assert.deepEqual(mc.edges, []);
+});
 
 test("W8 07: minCut matches brute force on seeded graphs with anti-parallel edges", () => {
   const nodes = ["s", "a", "b", "t"];

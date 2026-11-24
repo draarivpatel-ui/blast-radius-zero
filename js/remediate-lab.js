@@ -482,6 +482,7 @@ terraform plan -target=module.region_canary`
         cap.get(u).set(v, cap.get(u).get(v) - 1);
         cap.get(v).set(u, (cap.get(v).get(u) || 0) + 1);
       }
+      if (flow >= inf) return { edges: [], value: null, uncuttable: true };
     }
     // Source side of the residual graph.
     const side = new Set([source]);
@@ -500,7 +501,7 @@ terraform plan -target=module.region_canary`
       .filter(e => side.has(e.a) && !side.has(e.b) && !sev.has(e.key) && cuttable(e))
       .map(e => e.key)
       .sort();
-    return { edges: cut, value: flow >= inf ? null : flow, uncuttable: flow >= inf };
+    return { edges: cut, value: flow, uncuttable: false };
   }
 
   /*
@@ -699,7 +700,8 @@ terraform plan -target=module.region_canary`
       topCuts: m.recommendations.map(r => r.edges.join(" + ")),
       minCrownIsolationCost: (() => {
         const costs = m.cascadeMargins.filter(x => x.exposed).map(x => x.isolationCost);
-        return costs.length ? Math.min(...costs) : null;
+        if (!costs.length) return null;
+        return costs.some(c => c === null) ? "uncuttable" : Math.min(...costs);
       })(),
       singleEdgeCrowns: m.cascadeMargins.filter(x => x.exposed && x.isolationCost === 1).map(x => x.id),
       cascadeMargins: m.cascadeMargins.map(x => ({
@@ -708,13 +710,13 @@ terraform plan -target=module.region_canary`
     });
     const payload = {
       brief: "BlastRadius Zero - Change-Safety Comparison Brief",
-      version: "2.0.0",
+      version: "2.1.0",
       generatedAt: typeof now === "string" ? now : null,
       preset: { id: cmp.presetId, title: cmp.title, summary: cmp.summary },
       selected: sel,
       baseline: rowOf(cmp.baseline),
       guardrails: cmp.guardrails.map(rowOf),
-      disclosure: "Guardrails are modeled as deterministic edge severances on a fixed dependency graph; verdicts and scores come from the real scanner on each contained plan text. A SHA-256 digest detects edits; it is not a signature."
+      disclosure: "Guardrails are modeled as deterministic edge severances on a fixed dependency graph; verdicts and scores come from the real scanner on each contained plan text. Isolation margins count only edges some guardrail can sever; recommendations may also cut unmarked dependency edges. A SHA-256 digest detects edits; it is not a signature."
     };
     payload.integrity = {
       algo: "sha256",
@@ -747,7 +749,7 @@ terraform plan -target=module.region_canary`
       "# preset " + payload.preset.id + "; selected " + payload.selected +
         "; digest " + payload.integrity.digest.slice(0, 16)
     ];
-    const head = "guardrail,name,verdict,score,assets_reached,reduction_pct,crown_exposed,shortest_path,min_isolation_cost,single_edge_crowns,severed_edges";
+    const head = "guardrail,name,verdict,score,assets_reached,reduction_pct,crown_exposed,shortest_path,severed_edges,min_isolation_cost,single_edge_crowns";
     const lines = [head];
     const all = [payload.baseline].concat(payload.guardrails);
     for (const r of all) {
@@ -755,9 +757,9 @@ terraform plan -target=module.region_canary`
         r.guardrail, r.name, r.verdict, r.score, r.reachableCount,
         r.blastReductionPct, r.crownExposed.join("|"),
         r.shortestEscalation === null ? "isolated" : r.shortestEscalation,
+        r.severedEdges.join("|"),
         r.minCrownIsolationCost === null ? "isolated" : r.minCrownIsolationCost,
-        r.singleEdgeCrowns.join("|"),
-        r.severedEdges.join("|")
+        r.singleEdgeCrowns.join("|")
       ].map(csv).join(","));
     }
     const bodyText = lines.join("\r\n") + "\r\n";
@@ -769,16 +771,19 @@ terraform plan -target=module.region_canary`
   function briefMarkdown(presetId, selectedId, now) {
     const payload = briefPayload(presetId, selectedId, now);
     const cell = s => String(s).replace(/\|/g, "\\|").replace(/\n/g, " ");
-    const rows = [payload.baseline].concat(payload.guardrails).map(r =>
-      `| ${cell(r.name)} | ${r.verdict} | ${r.score} | ${r.reachableCount} | ${r.blastReductionPct}% | ${r.crownExposed.length ? cell(r.crownExposed.join(", ")) : "none"} | ${r.shortestEscalation === null ? "isolated" : r.shortestEscalation + " hops"} | ${r.minCrownIsolationCost === null ? "isolated" : r.minCrownIsolationCost + " edge" + (r.minCrownIsolationCost === 1 ? "" : "s")} |`
-    ).join("\n");
+    const rows = [payload.baseline].concat(payload.guardrails).map(r => {
+      const isolation = r.minCrownIsolationCost === null ? "isolated" :
+        r.minCrownIsolationCost === "uncuttable" ? "uncuttable" :
+        r.minCrownIsolationCost + " edge" + (r.minCrownIsolationCost === 1 ? "" : "s");
+      return `| ${cell(r.name)} | ${r.verdict} | ${r.score} | ${r.reachableCount} | ${r.blastReductionPct}% | ${r.crownExposed.length ? cell(r.crownExposed.join(", ")) : "none"} | ${r.shortestEscalation === null ? "isolated" : r.shortestEscalation + " hops"} | ${isolation} |`;
+    }).join("\n");
     return `# BlastRadius Zero - Change-Safety Brief
 
 **Preset:** ${payload.preset.title} (${payload.preset.id})
 **Selected guardrail:** ${guardrail(payload.selected).name}
 **Generated:** ${payload.generatedAt || "deterministic replay"}
 
-| Guardrail | Gate | Score | Assets reached | Blast-radius reduction | Crown jewels exposed | Shortest escalation | Minimum crown isolation |
+| Guardrail | Gate | Score | Assets reached | Blast-radius reduction | Crown jewels exposed | Shortest escalation | Minimum crown isolation (guardrail-severable edges) |
 |---|---|---|---|---|---|---|---|
 ${rows}
 
@@ -933,12 +938,43 @@ ${rows}
     });
     run("Cascade margins reproduce independent crown min-cuts", () => {
       const p = preset("iam-wildcard");
+      const base = severedSet(p, "baseline");
+      const eligible = [...severableEdgeKeys(p)].filter(k => !base.has(k)).sort();
       const margins = cascadeMargins(p, "baseline");
+      const isolates = (id, extra) => !reachFrom(p, new Set([...base, ...extra])).reached.has(id);
+      const smallerCutExists = (id, limit) => {
+        for (let size = 0; size < limit; size++) {
+          const chosen = [];
+          let found = false;
+          const visit = start => {
+            if (found) return;
+            if (chosen.length === size) {
+              found = isolates(id, chosen);
+              return;
+            }
+            for (let i = start; i <= eligible.length - (size - chosen.length); i++) {
+              chosen.push(eligible[i]);
+              visit(i + 1);
+              chosen.pop();
+              if (found) return;
+            }
+          };
+          visit(0);
+          if (found) return true;
+        }
+        return false;
+      };
       for (const margin of margins) {
-        const mc = minCut(p, p.origin, margin.id, severedSet(p, "baseline"), severableEdgeKeys(p));
-        if (!eq(margin.isolationCost, mc.value) || !eq(margin.cutEdges.join("+"), mc.edges.join("+"))) return false;
+        if (!margin.exposed) continue;
+        if (margin.isolationCost === null) {
+          if (isolates(margin.id, eligible)) throw new Error(margin.id + " is cut off by severable edges but reported uncuttable");
+          continue;
+        }
+        if (margin.cutEdges.length !== margin.isolationCost) throw new Error(margin.id + " cut size mismatch");
+        if (!isolates(margin.id, margin.cutEdges)) throw new Error(margin.id + " remains reachable after its named cut");
+        if (smallerCutExists(margin.id, margin.isolationCost)) throw new Error(margin.id + " has a smaller severable cut");
       }
-      return margins.length + " crown margins exact";
+      return margins.length + " crown margins independently exact";
     });
     run("Guardrails never widen the blast radius", () => {
       for (const pr of PRESETS) {
