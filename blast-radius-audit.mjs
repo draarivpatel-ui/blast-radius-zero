@@ -195,7 +195,7 @@ await nav(`${ORIGIN}/`);
 const st = await realClick('#btnSelfTests');
 check('desktop: Run Self-Tests click lands', st === true, st);
 await sleep(500);
-const selfState = JSON.parse(await evalJs("(() => { const text = document.getElementById('selfTestCount').textContent; const m = text.match(/^(\d+)\/(\d+) checks pass$/) || [null,'0','0']; return JSON.stringify({ text, pass: Number(m[1]), total: Number(m[2]), marks: document.querySelectorAll('#selfTestList .selftest-mark.pass').length }); })()") || '{}');
+const selfState = JSON.parse(await evalJs("(() => { const text = document.getElementById('selfTestCount').textContent; const parts = text.split('/'); return JSON.stringify({ text, pass: Number(parts[0]), total: Number((parts[1] || '').split(' ')[0]), marks: document.querySelectorAll('#selfTestList .selftest-mark.pass').length }); })()") || '{}');
 check('self-tests report every check passing', selfState.total >= 20 && selfState.pass === selfState.total, selfState.text);
 check('self-test list renders one pass mark per check', selfState.marks === selfState.total && selfState.total >= 20, selfState.marks);
 
@@ -220,7 +220,7 @@ check('mobile: guardrail click lands and applies', mGuard === true && await eval
 const mSt = await realClick('#btnSelfTests');
 check('mobile: Run Self-Tests click lands', mSt === true, mSt);
 await sleep(500);
-const mobileSelf = JSON.parse(await evalJs("(() => { const text = document.getElementById('selfTestCount').textContent; const m = text.match(/^(\d+)\/(\d+) checks pass$/) || [null,'0','0']; return JSON.stringify({ text, pass: Number(m[1]), total: Number(m[2]) }); })()") || '{}');
+const mobileSelf = JSON.parse(await evalJs("(() => { const text = document.getElementById('selfTestCount').textContent; const parts = text.split('/'); return JSON.stringify({ text, pass: Number(parts[0]), total: Number((parts[1] || '').split(' ')[0]) }); })()") || '{}');
 check('mobile: self-tests report every check passing', mobileSelf.total >= 20 && mobileSelf.pass === mobileSelf.total, mobileSelf.text);
 const mVb = await realClick('#btnBriefVerify');
 check('mobile: verify click lands and reports intact', mVb === true && /Verified intact/i.test(await evalJs("document.getElementById('briefVerifyOut').textContent")), mVb);
