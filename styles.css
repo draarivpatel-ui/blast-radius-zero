@@ -284,7 +284,7 @@ code, pre, kbd, samp { font-family: var(--mono); }
 .editor-gutter, .proposal-editor { font: 12.5px/20px var(--mono); padding: 12px 0; }
 .editor-gutter {
   min-width: 46px; padding-left: 8px; padding-right: 8px;
-  text-align: right; color: #5d6b80; background: var(--surface);
+  text-align: right; color: #8696ad; background: var(--surface);
   border-right: 1px solid var(--line);
   overflow: hidden; user-select: none;
   height: 340px;
@@ -438,7 +438,7 @@ code, pre, kbd, samp { font-family: var(--mono); }
 .diff-view { border: 1px solid var(--line); border-radius: var(--r); background: var(--bg-2); max-height: 320px; overflow: auto; font: 12px/19px var(--mono); }
 .diff-line { display: grid; grid-template-columns: 34px 34px 16px max-content; min-width: 100%; }
 .diff-line > span { padding: 0 6px; white-space: pre; }
-.diff-line .ln { color: #5d6b80; text-align: right; user-select: none; font-variant-numeric:tabular-nums; }
+.diff-line .ln { color: #8696ad; text-align: right; user-select: none; font-variant-numeric:tabular-nums; }
 .diff-line .mk { user-select: none; padding: 0; text-align: center; }
 .diff-line.del { background: rgba(239, 68, 68, .1); }
 .diff-line.del .mk, .diff-line.del .tx { color: #fca5a5; }
@@ -549,8 +549,10 @@ code, pre, kbd, samp { font-family: var(--mono); }
   .brand { width: 100%; }
   .topbar-status { flex: 1; }
   .hdr-stat { padding: 5px 9px; }
-  .topbar-actions { width: 100%; }
-  .topbar-actions .btn { flex: 1; justify-content: center; }
+  .topbar-actions { width: 100%; flex-wrap: wrap; }
+  .topbar-actions .btn { flex: 1 1 auto; min-width: 0; justify-content: center; }
+  .topbar-actions .btn svg { flex: none; }
+  .topbar-actions .btn { white-space: normal; text-align: center; }
   .studio { padding: 14px 16px 6px; gap: 16px; }
   .workbench, .col { gap: 16px; }
   .console { padding: 16px; gap: 18px; border-radius: 16px; }

@@ -1187,8 +1187,8 @@ ${payload.proposal.safeRemediation}
     return s.length > n ? s.slice(0, n - 1) + "…" : s;
   }
   function avatarColor(a) {
-    const m = { TA: "#3B82F6", IP: "#8B5CF6", RS: "#10B981" };
-    return m[a] || "#6B7280";
+    const m = { TA: "#1d4ed8", IP: "#6d28d9", RS: "#047857" };
+    return m[a] || "#4b5563";
   }
 
   // ---- Wire events -------------------------------------------------------

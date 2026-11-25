@@ -113,13 +113,21 @@ test("W8 05: minCut returns immediately when source and sink are the same node",
   assert.deepEqual(mc.edges, []);
 });
 
-test("W8 06: minCut and reachFrom fail safe on malformed or unknown endpoints", () => {
+test("W8 06: minCut and reachFrom fail safe on malformed, unknown and uncuttable endpoints", () => {
   const empty = { origin: "missing", nodes: null, edges: null };
   assert.doesNotThrow(() => R.reachFrom(empty, new Set()));
   assert.equal(R.reachFrom(empty, new Set()).reached.size, 0);
   assert.deepEqual(R.minCut(empty, "missing", "other", new Set()), { edges: [], value: 0 });
   const g = graph(["o", "a"], [{ a: "o", b: "a", cuts: [] }]);
   assert.deepEqual(R.minCut(g, "o", "unknown", new Set()), { edges: [], value: 0 });
+  const guarded = graph(["o", "a", "b", "x"], [
+    { a: "o", b: "a", cuts: [] }, { a: "a", b: "x", cuts: [] },
+    { a: "o", b: "b", cuts: ["g"] }, { a: "b", b: "x", cuts: ["g"] }
+  ]);
+  const mc = R.minCut(guarded, "o", "x", new Set(), new Set(["o->b"]));
+  assert.equal(mc.value, null);
+  assert.equal(mc.uncuttable, true);
+  assert.deepEqual(mc.edges, []);
 });
 
 function bruteMinCut(nodes, edgeKeys, source, sink) {
@@ -154,17 +162,6 @@ function bruteMinCut(nodes, edgeKeys, source, sink) {
   }
   return edgeKeys.length;
 }
-
-test("W8 06b: uncuttable min-cuts return no partial edge list", () => {
-  const g = graph(["o", "a", "b", "x"], [
-    { a: "o", b: "a", cuts: [] }, { a: "a", b: "x", cuts: [] },
-    { a: "o", b: "b", cuts: ["g"] }, { a: "b", b: "x", cuts: ["g"] }
-  ]);
-  const mc = R.minCut(g, "o", "x", new Set(), new Set(["o->b"]));
-  assert.equal(mc.value, null);
-  assert.equal(mc.uncuttable, true);
-  assert.deepEqual(mc.edges, []);
-});
 
 test("W8 07: minCut matches brute force on seeded graphs with anti-parallel edges", () => {
   const nodes = ["s", "a", "b", "t"];

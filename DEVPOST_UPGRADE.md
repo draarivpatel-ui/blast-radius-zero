@@ -40,11 +40,11 @@ npm test
 .venv/bin/python -m pytest -q -p no:cacheprovider --import-mode=importlib
 ```
 
-**432 Node tests passed, 0 failed. 72 Python tests passed, 0 failed.** Two Python cases rerun the Node suite, so the runner totals overlap.
+**446 Node tests passed, 0 failed. 72 Python tests passed, 0 failed.** Two Python cases rerun the Node suite, so the runner totals overlap.
 
 | Check | Verified result |
 | --- | --- |
-| Node policy, receipt, telemetry, UI contract, console, adversarial, wave2-7, graph-math, remediate-lab and remediate-ui tests | 432 passed |
+| Node policy, receipt, telemetry, UI contract, console, adversarial, wave2-7, graph-math, remediate-lab and remediate-ui tests | 446 passed |
 | Python gate parity, handler, telemetry parity, content and demo-script tests | 72 passed |
 | Headless Chromium audit checks (`blast-radius-audit.mjs`, real CDP pointer clicks at 1440x900 and 390x844) | 49 passed: 0 console errors, 0 uncaught exceptions, 0 external requests, 0 horizontal overflow |
 | Incident presets x guardrails in the comparator | 4 x 6 rows, all verdicts from the real scanner |
@@ -61,7 +61,7 @@ npm test
 
 ## Devpost description
 
-**BlastRadius Zero: a blast-radius firewall for agent-proposed infrastructure changes.** Paste or load a plan and the console answers at once: ALLOW, APPROVAL REQUIRED or BLOCKED, with the exact rule and line that decided it. Inject a `DROP TABLE` or a `curl` secret exfiltration and the verdict flips on the spot. The rule inspector explains every finding, the map shows which resources the plan would reach and what the safe plan contains, and a line diff shows what changes. A typed, default-deny action gate decides structured actions, and every audit export is labelled unsigned. A containment lab then compares the plan against five deterministic containment guardrails, computing blast-radius reduction, crown-jewel exposure, shortest escalation paths and minimum-cut edge recommendations on a propagation graph, and exports SHA-256 checksummed JSON, CSV and Markdown briefs the page can verify and tamper-test. Everything runs offline in one page, with 432 Node tests and 72 Python tests passing.
+**BlastRadius Zero: a blast-radius firewall for agent-proposed infrastructure changes.** Paste or load a plan and the console answers at once: ALLOW, APPROVAL REQUIRED or BLOCKED, with the exact rule and line that decided it. Inject a `DROP TABLE` or a `curl` secret exfiltration and the verdict flips on the spot. The rule inspector explains every finding, the map shows which resources the plan would reach and what the safe plan contains, and a line diff shows what changes. A typed, default-deny action gate decides structured actions, and every audit export is labelled unsigned. A containment lab then compares the plan against five deterministic containment guardrails, computing blast-radius reduction, crown-jewel exposure, shortest escalation paths and minimum-cut edge recommendations on a propagation graph, and exports SHA-256 checksummed JSON, CSV and Markdown briefs the page can verify and tamper-test. Everything runs offline in one page, with 446 Node tests and 72 Python tests passing.
 
 ## What's next
 
