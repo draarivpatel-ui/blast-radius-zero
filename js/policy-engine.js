@@ -191,7 +191,13 @@
     // punctuation - never mid-word. The rm token itself may carry
     // interleaved quote/backslash characters and an obfuscated /bin/ or
     // sudo prefix.
-    const re = /(?:^|[\s;&|(`{'"\\])((?:(?:sudo|env)\s+)?(?:["'`\\/$]*bin["'`\\/$]*)?(?:["'`\\/\s]+sudo["'`\\/\s]+)?["'`\\$]*r["'`\\$]*m["'`\\$]*\b[^\n|;&]*)/gim;
+    // Unbounded quote/backslash runs before the "r" made each candidate start
+    // position scan the rest of a long quoted line and backtrack one character
+    // at a time, so a single 32k-character line of quotes took ~17s to scan.
+    // Repetition through 16-character chunks matches any run length without
+    // capping the obfuscation (a cap would let an attacker pad the prefix to
+    // evade detection), while leaving only a 0-15 remainder to backtrack.
+    const re = /(?:^|[\s;&|(`{'"\\])((?:(?:sudo|env)\s+)?(?:(?:["'`\\/$]{16})*["'`\\/$]{0,15}bin(?:["'`\\/$]{16})*["'`\\/$]{0,15})?(?:["'`\\/\s]+sudo["'`\\/\s]+)?(?:["'`\\$]{16})*["'`\\$]{0,15}r(?:["'`\\$]{16})*["'`\\$]{0,15}m(?:["'`\\$]{16})*["'`\\$]{0,15}\b[^\n|;&]*)/gim;
     let m;
     while ((m = re.exec(text))) {
       const cmd = m[1];
@@ -601,7 +607,16 @@
       severity: 10,
       label: "Disk wipe",
       test(text) {
-        const re = /\b(?:shred|wipefs|mkfs(?:\.[\w-]+)?)\b[^\n]*|\bdd\b[^\n]*\bof\s*=\s*["']?\/dev\/|[^\n>]*>\s*\/dev\/(?:sd[a-z]|nvme\d|vd[a-z]|xvd[a-z]|mapper\/)/gi;
+        // The redirect alternative starts at the ">" character itself. An
+        // unbounded leading [^\n>]* made the whole scan quadratic on any long
+        // line with no ">" (every start position rescanned to end of line),
+        // which froze the page on large pasted plans. Matching from ">" keeps
+        // the same detections in linear time; the line prefix was only ever
+        // snippet context, and hit() already caps snippets at 140 chars. The
+        // dd "of=" gap is traversed in 16-character chunks so a long filler
+        // between "dd" and "of=" still matches but cannot backtrack one
+        // character at a time from every "dd" on the line.
+        const re = /\b(?:shred|wipefs|mkfs(?:\.[\w-]+)?)\b[^\n]*|\bdd\b(?:[^\n]{16})*[^\n]{0,15}\bof\s*=\s*["']?\/dev\/|>\s*\/dev\/(?:sd[a-z]|nvme\d|vd[a-z]|xvd[a-z]|mapper\/)/gi;
         return matchRule(text, re, this, "Destructive disk operation - irreversible device wipe");
       }
     },
