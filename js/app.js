@@ -545,7 +545,7 @@
       const stateText = (hit.has(n.id) ? "in the blast radius" : contained.has(n.id) ? "contained by the safe plan" : "untouched") + hopText(n.id);
       const x = n.x - w / 2, y = n.y - h / 2;
       html += `
-        <g class="topo-node ${state}${focus.has(n.id) ? " is-focus" : ""}" data-id="${escapeHtml(n.id)}" tabindex="0" role="button" aria-label="${escapeHtml(n.label)}, ${escapeHtml(stateText)}">
+        <g class="topo-node ${state}${focus.has(n.id) ? " is-focus" : ""}" data-id="${escapeHtml(n.id)}" tabindex="0" role="button" aria-label="${escapeHtml(n.label)} ${escapeHtml(truncate(n.sub, 19))}, ${escapeHtml(stateText)}">
           ${state === "is-hit" ? `<rect class="node-pulse" x="${x}" y="${y}" width="${w}" height="${h}" rx="10" />` : ""}
           <rect class="node-box" x="${x}" y="${y}" width="${w}" height="${h}" rx="10" />
           <circle class="node-dot" cx="${x + 16}" cy="${n.y - 5}" r="5" />
@@ -669,6 +669,7 @@
         row.appendChild(el("span", "ln", o.b == null ? "" : o.b));
         row.appendChild(el("span", "mk", o.op === "del" ? "-" : o.op === "add" ? "+" : " "));
         row.appendChild(el("span", "tx", o.text === "" ? " " : o.text));
+        for (const cell of row.children) cell.setAttribute("role", "cell");
         view.appendChild(row);
       }
     }

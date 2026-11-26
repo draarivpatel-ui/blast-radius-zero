@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>BlastRadius Zero - Agent Blast-Radius Firewall</title>
@@ -155,7 +155,7 @@
           <span class="tag" id="leftSubtitle"></span>
         </div>
         <div class="metrics-grid" id="metricsGrid"></div>
-        <div class="log-stream" id="logLines" aria-label="Simulated incident log"></div>
+        <div class="log-stream" id="logLines" tabindex="0" aria-label="Simulated incident log"></div>
         <div class="agent-list" id="agentList"></div>
         <p class="note">Simulated incident. Metrics, logs and agent proposals are illustrative; no agent or cloud workload is running.</p>
       </section>
@@ -242,7 +242,7 @@
           </button>
         </div>
         <div class="diff-stats" id="diffStats" aria-live="polite"></div>
-        <div class="diff-view" id="diffView" role="table" aria-label="Line diff from the proposed plan to the safe plan"></div>
+        <div class="diff-view" id="diffView" tabindex="0" role="table" aria-label="Line diff from the proposed plan to the safe plan"></div>
       </section>
 
 
