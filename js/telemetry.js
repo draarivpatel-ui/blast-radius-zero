@@ -302,7 +302,7 @@
    * the export claims and can be recomputed independently.
    */
   function auditFingerprint(payload) {
-    var copy = {};
+    var copy = Object.create(null);
     var src = payload || {};
     for (var k in src) {
       if (k === "integrity") continue;

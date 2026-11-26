@@ -459,3 +459,10 @@ test("W4 35: shortcut toggle styling uses the existing ghost button system", () 
   assert.match(css, /\.btn-ghost\.is-on/);
   assert.ok(html.indexOf("btnShortcuts") < html.indexOf("btnDryRun"), "toggle sits before replay");
 });
+
+test("W4 36: auditFingerprint keeps a prototype key as signed data", () => {
+  const parsed = JSON.parse('{"gate":{"score":9},"__proto__":{"hidden":true}}');
+  const plain = { gate: { score: 9 } };
+  assert.notEqual(T.auditFingerprint(parsed), T.auditFingerprint(plain));
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed, '__proto__'), true);
+});
